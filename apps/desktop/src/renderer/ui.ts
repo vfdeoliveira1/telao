@@ -1,8 +1,10 @@
 // UI do host: seletor de janela, fonte de áudio, código da sala, link e espectadores.
 
 import {
+  CAM_CONSTRAINTS,
   DEFAULT_CODEC,
   DEFAULT_QUALITY_ID,
+  Gallery,
   generateRoomCode,
   isVideoCodec,
   QUALITY_PRESETS,
@@ -16,7 +18,8 @@ import {
 } from '@telao/shared';
 import type { AudioSupport, SourceInfo } from '../preload/api';
 import { Capture, cleanIpcError, describeAudio, type AudioSource } from './capture';
-import { Host, type HostSettings, type SendStats, type ViewerView } from './host';
+import { FloatingCams } from './floating';
+import { Host, type CamView, type HostSettings, type SendStats, type ViewerView } from './host';
 
 // Em dev o link aponta para o Vite do web (npm run dev:web). VITE_WEB_URL sobrescreve.
 const BASE_URL: string =
@@ -41,6 +44,10 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 const signalPill = byId<HTMLElement>('signal');
 const pickPanel = byId<HTMLElement>('pick');
+const pickTitle = byId<HTMLElement>('pick-title');
+const pickCancelBtn = byId<HTMLButtonElement>('pick-cancel');
+const shareBtn = byId<HTMLButtonElement>('share-window');
+const unshareBtn = byId<HTMLButtonElement>('unshare-window');
 const livePanel = byId<HTMLElement>('live');
 const liveTitle = byId<HTMLElement>('live-title');
 const preview = byId<HTMLVideoElement>('preview');
@@ -59,6 +66,18 @@ const qualitySelect = byId<HTMLSelectElement>('quality');
 const codecSelect = byId<HTMLSelectElement>('codec');
 const videoHint = byId<HTMLElement>('video-hint');
 const copyBtn = byId<HTMLButtonElement>('copy');
+const hostNameInput = byId<HTMLInputElement>('host-name');
+const camDeviceSelect = byId<HTMLSelectElement>('cam-device');
+const camBtn = byId<HTMLButtonElement>('cam-toggle');
+const floatBtn = byId<HTMLButtonElement>('float-toggle');
+
+const gallery = new Gallery({
+  stage: byId('stage'),
+  mainVideo: preview,
+  strip: byId('cams'),
+  mainLabel: 'Transmissão',
+});
+const floating = new FloatingCams((open) => floatBtn.classList.toggle('active', open));
 
 let roomCode = generateRoomCode();
 let sources: SourceInfo[] = [];
@@ -66,6 +85,9 @@ let selected: SourceInfo | null = null;
 let capture: Capture | null = null;
 let host: Host | null = null;
 let starting = false;
+/** ao vivo, escolhendo uma janela para compartilhar/trocar */
+let livePicking = false;
+let switchingWindow = false;
 let audioSupport: AudioSupport = { available: false, error: null };
 /** value do <select> → fonte de áudio */
 let audioOptions = new Map<string, AudioSource>();
@@ -176,11 +198,25 @@ function renderLink(): void {
 
 function renderControls(): void {
   const live = host !== null;
-  pickPanel.hidden = live;
-  livePanel.hidden = !live;
+  // ao vivo, a grade de janelas só aparece para compartilhar/trocar a janela
+  pickPanel.hidden = live && !livePicking;
+  livePanel.hidden = !live || livePicking;
+  pickTitle.textContent = livePicking ? 'Escolha a janela para compartilhar' : 'Escolha a janela';
+  pickCancelBtn.hidden = !livePicking;
+  const sharing = capture?.hasWindow ?? false;
+  shareBtn.textContent = sharing ? '🖥 Trocar janela' : '🖥 Compartilhar janela';
+  shareBtn.disabled = switchingWindow;
+  unshareBtn.hidden = !sharing;
+  unshareBtn.disabled = switchingWindow;
   startBtn.hidden = live;
-  startBtn.disabled = !selected || starting;
-  startBtn.textContent = starting ? 'Iniciando…' : 'Iniciar transmissão';
+  // sem janela escolhida dá para transmitir só a câmera
+  startBtn.disabled = (!selected && !myCam) || starting;
+  startBtn.textContent = starting
+    ? 'Iniciando…'
+    : !selected && myCam
+      ? 'Iniciar só com a câmera'
+      : 'Iniciar transmissão';
+  startBtn.title = !selected && !myCam ? 'Escolha uma janela ou ligue sua câmera' : '';
   newCodeBtn.disabled = live;
   copyBtn.disabled = !live;
   copyBtn.title = live ? '' : 'Inicie a transmissão primeiro';
@@ -205,12 +241,14 @@ async function refreshSources(): Promise<void> {
   renderControls();
 }
 
-function selectSource(source: SourceInfo): void {
-  const changed = selected?.id !== source.id;
-  selected = source;
+/** Clicar de novo na janela escolhida desmarca (para transmitir só a câmera). */
+function selectSource(source: SourceInfo, allowToggle = true): void {
+  const same = selected?.id === source.id;
+  if (same && !allowToggle) return;
+  selected = same ? null : source;
   renderSources();
   renderControls();
-  if (changed) void refreshAudioOptions(true);
+  void refreshAudioOptions(true);
 }
 
 function renderSources(): void {
@@ -229,9 +267,13 @@ function renderSources(): void {
       label,
     ]);
     if (selected?.id === source.id) card.classList.add('selected');
-    card.addEventListener('click', () => selectSource(source));
+    card.addEventListener('click', () => {
+      if (livePicking) void shareWindowLive(source);
+      else selectSource(source);
+    });
     card.addEventListener('dblclick', () => {
-      selectSource(source);
+      if (livePicking) return;
+      selectSource(source, false);
       void start();
     });
     sourcesGrid.append(card);
@@ -247,12 +289,14 @@ function audioValue(src: AudioSource): string {
 /**
  * Monta as opções do seletor de áudio.
  * `resetChoice`: volta para o padrão (processo da janela), ex: ao trocar de janela.
+ * `ignoreLive`: escolhe o padrão mesmo ao vivo (compartilhou uma janela nova).
  */
-async function refreshAudioOptions(resetChoice: boolean): Promise<void> {
+async function refreshAudioOptions(resetChoice: boolean, ignoreLive = false): Promise<void> {
   const previous = resetChoice ? null : audioSelect.value;
   const options = new Map<string, AudioSource>();
   const nodes: HTMLElement[] = [];
-  let defaultValue = 'system';
+  // sem janela (só câmera) o padrão é sem áudio: a voz já está no Discord
+  let defaultValue = selected ? 'system' : 'none';
 
   if (audioSupport.available) {
     const windowProc =
@@ -292,7 +336,7 @@ async function refreshAudioOptions(resetChoice: boolean): Promise<void> {
   nodes.push(el('option', { value: 'none', textContent: 'Sem áudio' }));
 
   // ao vivo, a fonte atual continua selecionada mesmo que tenha saído da lista
-  const current = capture?.audioSource;
+  const current = ignoreLive ? undefined : capture?.audioSource;
   if (current?.kind === 'process' && !options.has(audioValue(current))) {
     options.set(audioValue(current), current);
     nodes.unshift(el('option', { value: audioValue(current), textContent: current.name }));
@@ -354,13 +398,15 @@ function stopMeter(): void {
 // ---------- Transmissão ----------
 
 async function start(): Promise<void> {
-  if (!selected || host || starting) return;
+  // sem janela, só com a câmera ligada (transmissão só de câmeras)
+  if ((!selected && !myCam) || host || starting) return;
   starting = true;
   renderControls();
   const source = selected;
+  const title = source ? source.name : 'Só câmeras';
   let result: Awaited<ReturnType<typeof Capture.start>>;
   try {
-    result = await Capture.start(source.id, selectedAudio(), currentQuality());
+    result = await Capture.start(source?.id ?? null, selectedAudio(), currentQuality());
   } catch (err) {
     console.error('[capture] captura falhou', err);
     toast('Não foi possível capturar essa janela. Ela ainda está aberta?', true);
@@ -377,17 +423,16 @@ async function start(): Promise<void> {
     renderAudioHint();
   }
 
-  capture.videoTrack.addEventListener('ended', () => {
-    if (host) {
-      stop();
-      toast('A janela transmitida foi fechada.', true);
-    }
-  });
+  capture.onWindowClosed = () => void onSharedWindowClosed();
 
   preview.srcObject = capture.stream;
-  liveTitle.textContent = source.name;
-  host = new Host(roomCode, capture.stream, source.name, currentSettings(), {
+  gallery.setMainStream(capture.stream);
+  gallery.setMainLabel(title);
+  gallery.setMainVideoActive(capture.hasWindow);
+  liveTitle.textContent = title;
+  host = new Host(roomCode, capture.stream, title, capture.hasWindow, currentSettings(), {
     onRejoin: (name) => toast(`${name} reconectou`),
+    onCamsChanged: renderViewerCams,
     onSignaling: (state, detail) => {
       setSignal(state, detail);
       if (state === 'error') toast(`Erro na sinalização: ${detail ?? 'desconhecido'}`, true);
@@ -401,22 +446,199 @@ async function start(): Promise<void> {
     onIncomingFailed: () =>
       toast('Alguém tentou conectar, mas a conexão direta não completou (firewall, VPN ou rede).', true),
   });
+  if (myCam) host.setLocalCam(hostName(), myCam);
   starting = false;
   startMeter();
   renderControls();
 }
 
+// ---------- Janela ao vivo (compartilhar / trocar / parar, sem parar a transmissão) ----------
+
+function openLivePicker(): void {
+  livePicking = true;
+  renderControls();
+  void refreshSources();
+}
+
+function closeLivePicker(): void {
+  livePicking = false;
+  renderControls();
+}
+
+/** Aplica a nova situação da janela no host, na galeria e nos títulos. */
+async function applyLiveSource(title: string): Promise<void> {
+  if (!capture || !host) return;
+  liveTitle.textContent = title;
+  gallery.setMainLabel(title);
+  gallery.setMainVideoActive(capture.hasWindow);
+  await host.setSource(title, capture.hasWindow);
+}
+
+async function shareWindowLive(source: SourceInfo): Promise<void> {
+  if (!capture || !host || switchingWindow) return;
+  switchingWindow = true;
+  livePicking = false;
+  renderControls();
+  try {
+    await capture.setWindow(source.id, currentQuality());
+  } catch (err) {
+    console.error('[capture] trocar janela falhou', err);
+    toast('Não foi possível capturar essa janela. Ela ainda está aberta?', true);
+    switchingWindow = false;
+    renderControls();
+    return;
+  }
+  selected = source;
+  await applyLiveSource(source.name);
+  // o áudio passa a ser o da janela nova (como ao iniciar)
+  await refreshAudioOptions(true, true);
+  await applyAudioChoice();
+  switchingWindow = false;
+  renderControls();
+  toast(`Compartilhando: ${source.name}`);
+}
+
+/** Para de compartilhar a janela e continua só com as câmeras. */
+async function unshareWindowLive(message?: string): Promise<void> {
+  if (!capture || !host || switchingWindow) return;
+  switchingWindow = true;
+  renderControls();
+  try {
+    await capture.setWindow(null, currentQuality());
+    selected = null;
+    await applyLiveSource('Só câmeras');
+    // o áudio do processo da janela não faz mais sentido
+    if (capture.audioSource.kind === 'process') {
+      await refreshAudioOptions(true, true);
+      await applyAudioChoice();
+    }
+  } finally {
+    switchingWindow = false;
+    renderControls();
+  }
+  toast(message ?? 'Parou de compartilhar a janela. A transmissão continua com as câmeras.', !!message);
+}
+
+async function onSharedWindowClosed(): Promise<void> {
+  if (!host) return;
+  // com câmera, continua só com as câmeras; sem nada para mostrar, encerra
+  if (myCam || shownViewerCams.size > 0) {
+    await unshareWindowLive('A janela compartilhada foi fechada. A transmissão continua com as câmeras.');
+  } else {
+    stop();
+    toast('A janela transmitida foi fechada.', true);
+  }
+}
+
 function stop(): void {
+  livePicking = false;
   host?.stop();
   host = null;
   capture?.stop();
   capture = null;
+  gallery.unpin();
+  gallery.setMainStream(null);
+  renderViewerCams([]);
   preview.srcObject = null;
   stopMeter();
   setSignal('offline');
   renderViewers([]);
   renderControls();
   void refreshSources();
+}
+
+// ---------- Webcams ----------
+
+const SELF_CAM_ID = 'self';
+const HOST_NAME_KEY = 'telao.hostName';
+let myCam: MediaStream | null = null;
+/** ids das webcams de espectadores mostradas agora */
+let shownViewerCams = new Set<string>();
+
+function hostName(): string {
+  return hostNameInput.value.trim() || 'Host';
+}
+
+function renderViewerCams(cams: CamView[]): void {
+  const ids = new Set(cams.map((c) => c.id));
+  for (const id of shownViewerCams) {
+    if (!ids.has(id)) {
+      gallery.setCam(id, '', null);
+      floating.set(id, '', null);
+    }
+  }
+  for (const cam of cams) {
+    if (!shownViewerCams.has(cam.id)) toast(`${cam.name} ligou a câmera`);
+    gallery.setCam(cam.id, cam.name, cam.stream);
+    floating.set(cam.id, cam.name, cam.stream);
+  }
+  shownViewerCams = ids;
+}
+
+function camErrorText(err: unknown): string {
+  const name = err instanceof DOMException ? err.name : '';
+  if (name === 'NotAllowedError')
+    return 'O Windows bloqueou a câmera. Libere em Configurações → Privacidade → Câmera ("apps da área de trabalho").';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'Nenhuma câmera encontrada.';
+  if (name === 'NotReadableError') return 'A câmera está sendo usada por outro programa.';
+  return 'Não foi possível ligar a câmera.';
+}
+
+async function refreshCamDevices(): Promise<void> {
+  let devices: MediaDeviceInfo[] = [];
+  try {
+    devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+  } catch (err) {
+    console.warn('[capture] enumerateDevices falhou', err);
+  }
+  const previous = camDeviceSelect.value;
+  camDeviceSelect.replaceChildren(
+    el('option', { value: '', textContent: 'Câmera padrão' }),
+    ...devices.map((d, i) => el('option', { value: d.deviceId, textContent: d.label || `Câmera ${i + 1}` })),
+  );
+  if ([...camDeviceSelect.options].some((o) => o.value === previous)) camDeviceSelect.value = previous;
+}
+
+function renderCamButton(): void {
+  camBtn.textContent = myCam ? '📷 Desligar câmera' : '📷 Ligar câmera';
+  camBtn.classList.toggle('active', myCam !== null);
+  // o botão de iniciar depende da câmera quando não há janela escolhida
+  renderControls();
+}
+
+async function startMyCam(): Promise<void> {
+  const deviceId = camDeviceSelect.value;
+  camBtn.disabled = true;
+  try {
+    myCam = await navigator.mediaDevices.getUserMedia({
+      video: deviceId ? { ...CAM_CONSTRAINTS, deviceId: { exact: deviceId } } : CAM_CONSTRAINTS,
+      audio: false,
+    });
+  } catch (err) {
+    console.warn('[capture] getUserMedia falhou', err);
+    toast(camErrorText(err), true);
+    myCam = null;
+    return;
+  } finally {
+    camBtn.disabled = false;
+    renderCamButton();
+  }
+  myCam.getVideoTracks()[0]?.addEventListener('ended', () => stopMyCam());
+  gallery.setCam(SELF_CAM_ID, 'Você', myCam, true);
+  floating.set(SELF_CAM_ID, 'Você', myCam, true);
+  host?.setLocalCam(hostName(), myCam);
+  renderCamButton();
+  // com permissão concedida, os nomes das câmeras aparecem
+  void refreshCamDevices();
+}
+
+function stopMyCam(): void {
+  myCam?.getTracks().forEach((t) => t.stop());
+  myCam = null;
+  gallery.setCam(SELF_CAM_ID, 'Você', null);
+  floating.set(SELF_CAM_ID, 'Você', null);
+  host?.setLocalCam(hostName(), null);
+  renderCamButton();
 }
 
 // ---------- Espectadores ----------
@@ -509,11 +731,35 @@ codecSelect.addEventListener('change', applyCodec);
 audioSelect.addEventListener('change', () => void applyAudioChoice());
 startBtn.addEventListener('click', () => void start());
 stopBtn.addEventListener('click', stop);
+shareBtn.addEventListener('click', openLivePicker);
+unshareBtn.addEventListener('click', () => void unshareWindowLive());
+pickCancelBtn.addEventListener('click', closeLivePicker);
 copyBtn.addEventListener('click', async () => {
   await window.telao.copyText(linkInput.value);
   toast('Link copiado! Cole no Discord.');
 });
 linkInput.addEventListener('focus', () => linkInput.select());
+camBtn.addEventListener('click', () => {
+  if (myCam) {
+    stopMyCam();
+    return;
+  }
+  void startMyCam().then(() => {
+    if (myCam && !host) toast('Câmera ligada. Ela aparece para os amigos quando a transmissão começar.');
+  });
+});
+camDeviceSelect.addEventListener('change', () => {
+  // troca de câmera com ela ligada: reinicia na nova
+  if (myCam) {
+    stopMyCam();
+    void startMyCam();
+  }
+});
+hostNameInput.addEventListener('change', () => {
+  storageSet(HOST_NAME_KEY, hostNameInput.value.trim());
+  if (myCam) host?.setLocalCam(hostName(), myCam);
+});
+floatBtn.addEventListener('click', () => floating.toggle());
 newCodeBtn.addEventListener('click', () => {
   if (host) return;
   roomCode = generateRoomCode();
@@ -529,10 +775,15 @@ window.telao.onAudioError((message) => {
 window.addEventListener('beforeunload', () => {
   host?.stop();
   capture?.stop();
+  myCam?.getTracks().forEach((t) => t.stop());
+  floating.close();
 });
 
 async function init(): Promise<void> {
   initVideoSettings();
+  hostNameInput.value = storageGet(HOST_NAME_KEY) ?? '';
+  renderCamButton();
+  void refreshCamDevices();
   renderLink();
   renderViewers([]);
   renderControls();

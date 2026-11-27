@@ -114,6 +114,54 @@ button:hover {
   inset: 0;
   background: #000;
   overflow: hidden;
+  /* faixa de webcams termina acima da barra de controles */
+  --gallery-bottom: 72px;
+}
+
+/* camadas: vídeo < webcam fixada (1) < faixa (2) < controles/stats (4) < avisos (5) */
+.overlay,
+.unmute,
+.toast {
+  z-index: 5;
+}
+
+.controls,
+.stats {
+  z-index: 4;
+}
+
+/* barra do fixado some junto com os controles quando o mouse para */
+.stage.idle .gallery-pinbar {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.controls button.icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.controls button.icon.active {
+  background: rgba(232, 176, 74, 0.25);
+  border-radius: 6px;
+}
+
+.toast {
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 32px);
+  background: rgba(23, 26, 34, 0.95);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 14px;
+  text-align: center;
+}
+
+.toast.error {
+  border-color: var(--danger);
 }
 
 .stage video {

@@ -1,6 +1,15 @@
 // Telão Web: lê o código da sala da URL e conecta no host.
 
-import { createViewer, MAX_NAME_LENGTH, parseRoomCode, type ViewerSignaling, type ViewerState } from '@telao/shared';
+import {
+  CAM_CONSTRAINTS,
+  createViewer,
+  Gallery,
+  HOST_CAM_ID,
+  MAX_NAME_LENGTH,
+  parseRoomCode,
+  type ViewerSignaling,
+  type ViewerState,
+} from '@telao/shared';
 import { Player } from './player';
 import { StatsCollector, StatsPanel } from './stats';
 
@@ -21,9 +30,93 @@ const stage = byId<HTMLElement>('stage');
 
 const player = new Player();
 const statsPanel = new StatsPanel(byId('stats'));
+const gallery = new Gallery({
+  stage,
+  mainVideo: byId<HTMLVideoElement>('video'),
+  strip: byId('cams'),
+  mainLabel: 'Transmissão',
+});
+const camBtn = byId<HTMLButtonElement>('cam-toggle');
+const toastEl = byId<HTMLElement>('toast');
 
 let session: ViewerSignaling | null = null;
 let statsTimer: ReturnType<typeof setInterval> | undefined;
+let watching = false;
+/** false: host transmitindo só a câmera */
+let mainVideoActive = true;
+
+// ---------- Avisos ----------
+
+let toastTimer: ReturnType<typeof setTimeout> | undefined;
+function toast(text: string, isError = false): void {
+  toastEl.textContent = text;
+  toastEl.classList.toggle('error', isError);
+  toastEl.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (toastEl.hidden = true), isError ? 6000 : 2500);
+}
+
+// ---------- Minha webcam ----------
+
+const SELF_CAM_ID = 'self';
+let myCam: MediaStream | null = null;
+
+function camErrorText(err: unknown): string {
+  const name = err instanceof DOMException ? err.name : '';
+  if (name === 'NotAllowedError') return 'Permissão da câmera negada. Libere a câmera para este site no navegador.';
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'Nenhuma câmera encontrada.';
+  if (name === 'NotReadableError') return 'A câmera está sendo usada por outro programa.';
+  return 'Não foi possível ligar a câmera.';
+}
+
+function renderCamButton(): void {
+  camBtn.disabled = !watching && !myCam;
+  camBtn.classList.toggle('active', myCam !== null);
+  camBtn.title = myCam ? 'Desligar minha câmera' : 'Ligar minha câmera';
+}
+
+async function toggleCam(): Promise<void> {
+  if (myCam) {
+    stopMyCam();
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    toast('Este navegador não permite usar a câmera aqui.', true);
+    return;
+  }
+  camBtn.disabled = true;
+  try {
+    myCam = await navigator.mediaDevices.getUserMedia({ video: CAM_CONSTRAINTS, audio: false });
+  } catch (err) {
+    console.warn('[capture] getUserMedia falhou', err);
+    toast(camErrorText(err), true);
+    renderCamButton();
+    return;
+  }
+  myCam.getVideoTracks()[0]?.addEventListener('ended', () => stopMyCam());
+  gallery.setCam(SELF_CAM_ID, 'Você', myCam, true);
+  session?.setCam(myCam);
+  renderCamButton();
+}
+
+function stopMyCam(): void {
+  myCam?.getTracks().forEach((t) => t.stop());
+  myCam = null;
+  session?.setCam(null);
+  gallery.setCam(SELF_CAM_ID, 'Você', null);
+  renderCamButton();
+}
+
+/** Webcams dos outros somem quando a conexão cai; a minha fica (e volta a ser enviada ao reconectar). */
+function setWatching(value: boolean): void {
+  watching = value;
+  if (!value) gallery.clearCams();
+  if (myCam) gallery.setCam(SELF_CAM_ID, 'Você', myCam, true);
+  renderCamButton();
+}
+
+camBtn.addEventListener('click', () => void toggleCam());
+byId('strip-toggle').addEventListener('click', () => gallery.toggleStrip());
 
 const code = parseRoomCode(location.hash);
 window.addEventListener('hashchange', () => location.reload());
@@ -139,6 +232,8 @@ function scheduleReconnect(roomCode: string, name: string, reason: string): void
 
 function showFinal(roomCode: string, name: string, text: string): void {
   stopStats();
+  gallery.unpin();
+  gallery.setMainStream(null);
   player.clearStream();
   player.setStatus(text, {
     action: {
@@ -179,12 +274,19 @@ function connect(roomCode: string, name: string): void {
           case 'watching':
             cancelReconnect();
             player.setStatus(null);
+            if (!watching) {
+              setWatching(true);
+              // reconectou com a câmera ligada: manda de novo
+              if (myCam) current.setCam(myCam);
+            }
             break;
           case 'lost':
             stopStats();
+            setWatching(false);
             scheduleReconnect(roomCode, name, detail ?? 'A conexão caiu.');
             break;
           case 'error':
+            setWatching(false);
             // numa reconexão, erro (ex: host ainda voltando) conta como mais uma tentativa
             if (reconnectAttempt > 0) scheduleReconnect(roomCode, name, 'A conexão caiu.');
             else showFinal(roomCode, name, detail ?? 'Desconectado.');
@@ -193,6 +295,8 @@ function connect(roomCode: string, name: string): void {
           case 'ended':
             cancelReconnect();
             saveToken(roomCode, null);
+            setWatching(false);
+            if (myCam) stopMyCam();
             showFinal(roomCode, name, detail ?? 'Desconectado.');
             break;
         }
@@ -200,7 +304,13 @@ function connect(roomCode: string, name: string): void {
       onStream(stream, pc) {
         if (session !== current) return;
         player.setStream(stream);
+        gallery.setMainStream(stream);
         startStats(pc);
+      },
+      onCam(owner, camName, stream) {
+        if (session !== current) return;
+        gallery.setCam(owner, owner === HOST_CAM_ID ? `${camName} (transmitindo)` : camName, stream);
+        if (stream) toast(`${camName} ligou a câmera`);
       },
       onMessage(msg) {
         if (session !== current) return;
@@ -208,6 +318,10 @@ function connect(roomCode: string, name: string): void {
           saveToken(roomCode, msg.token);
         } else if (msg.type === 'status') {
           player.setTitle(msg.sourceTitle);
+          gallery.setMainLabel(msg.sourceTitle || 'Transmissão');
+          if (msg.video && !mainVideoActive && watching) toast('Começou o compartilhamento de tela');
+          mainVideoActive = msg.video;
+          gallery.setMainVideoActive(msg.video);
           if (msg.paused) player.setStatus('Transmissão pausada.');
           else player.setStatus(null);
         }
@@ -252,10 +366,14 @@ document.addEventListener('keydown', (ev) => {
     case 'm':
       player.toggleMute();
       break;
+    case 'c':
+      gallery.toggleStrip();
+      break;
   }
 });
 
 window.addEventListener('pagehide', () => {
   cancelReconnect();
   session?.close();
+  myCam?.getTracks().forEach((t) => t.stop());
 });

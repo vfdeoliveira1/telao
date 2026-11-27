@@ -4,9 +4,11 @@ import { app, BrowserWindow, clipboard, ipcMain, session, shell } from 'electron
 import { join } from 'node:path';
 import { IPC } from '../preload/api';
 import { audioSupport, listAudioProcesses, processForSource, startProcessAudio, stopProcessAudio } from './audio';
-import { getSourceById, listSources } from './windows';
+import { getFirstScreen, getSourceById, listSources } from './windows';
 
 const LOG = '[capture]';
+/** mesmo nome usado em renderer/floating.ts */
+const FLOATING_WINDOW_NAME = 'telao-cams';
 
 let mainWindow: BrowserWindow | null = null;
 let selectedSourceId: string | null = null;
@@ -36,12 +38,43 @@ function createWindow(): void {
   win.on('focus', () => win.flashFrame(false));
   win.on('closed', () => {
     mainWindow = null;
+    // fecha a janela flutuante junto, senão o app continua aberto
+    for (const other of BrowserWindow.getAllWindows()) other.close();
   });
 
-  // links externos abrem no navegador; nada de janelas novas dentro do app
-  win.webContents.setWindowOpenHandler(({ url }) => {
+  // links externos abrem no navegador. A única janela interna permitida é a flutuante de
+  // câmeras: about:blank (mesma origem), montada pelo renderer principal.
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url === 'about:blank' && frameName === FLOATING_WINDOW_NAME) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 300,
+          height: 560,
+          minWidth: 160,
+          minHeight: 120,
+          title: 'Telão — câmeras',
+          backgroundColor: '#0d0f14',
+          autoHideMenuBar: true,
+          alwaysOnTop: true,
+          minimizable: false,
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            backgroundThrottling: false,
+          },
+        },
+      };
+    }
     if (url.startsWith('https://')) void shell.openExternal(url);
     return { action: 'deny' };
+  });
+  win.webContents.on('did-create-window', (child) => {
+    // 'screen-saver' fica por cima até de player em tela cheia
+    child.setAlwaysOnTop(true, 'screen-saver');
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    child.webContents.on('will-navigate', (ev) => ev.preventDefault());
   });
   win.webContents.on('will-navigate', (ev) => ev.preventDefault());
 
@@ -91,7 +124,10 @@ function setupCapture(): void {
     (request, callback) => {
       void (async () => {
         try {
-          const source = selectedSourceId ? await getSourceById(selectedSourceId) : null;
+          let source = selectedSourceId ? await getSourceById(selectedSourceId) : null;
+          // transmissão só com câmeras + "som do Windows inteiro": o loopback precisa de uma
+          // fonte de vídeo qualquer (o renderer descarta o vídeo e fica só com o áudio)
+          if (!source && request.audioRequested) source = await getFirstScreen();
           if (!source) {
             callback({});
             return;

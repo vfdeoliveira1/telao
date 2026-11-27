@@ -18,9 +18,15 @@
     <main class="layout">
       <section id="pick" class="panel">
         <div class="panel-head">
-          <h2>Escolha a janela</h2>
-          <button id="refresh">Atualizar lista</button>
+          <h2 id="pick-title">Escolha a janela</h2>
+          <div class="head-buttons">
+            <button id="refresh">Atualizar lista</button>
+            <button id="pick-cancel" hidden>Cancelar</button>
+          </div>
         </div>
+        <p class="muted small">
+          Clique de novo para desmarcar. Sem janela escolhida, dá para transmitir só a câmera (ligue em "Câmeras").
+        </p>
         <div id="sources" class="source-grid">
           <p class="muted">Carregando…</p>
         </div>
@@ -29,10 +35,20 @@
       <section id="live" class="panel" hidden>
         <div class="panel-head">
           <h2>Transmitindo: <span id="live-title"></span></h2>
-          <button id="stop" class="danger">Parar transmissão</button>
+          <div class="head-buttons">
+            <button id="share-window">🖥 Compartilhar janela</button>
+            <button id="unshare-window" hidden>Parar de compartilhar</button>
+            <button id="stop" class="danger">Parar transmissão</button>
+          </div>
         </div>
-        <video id="preview" muted playsinline autoplay></video>
-        <p class="muted small">Prévia local (sem som). O que você vê aqui é o que seus amigos recebem.</p>
+        <div id="stage" class="stage">
+          <video id="preview" muted playsinline autoplay></video>
+          <div id="cams" class="gallery-strip" hidden></div>
+        </div>
+        <p class="muted small">
+          Prévia local (sem som). Clique numa câmera ou na transmissão para fixar: ela cobre a janela e aparece a
+          opção de tela cheia. Esc desafixa.
+        </p>
       </section>
 
       <aside class="panel side">
@@ -63,6 +79,21 @@
           Para evitar, no Discord vá em <em>Configurações → Voz e vídeo → Dispositivo de saída</em> e escolha um
           dispositivo diferente do padrão do Windows (ex: o fone).
         </div>
+
+        <h2>Câmeras</h2>
+        <div class="settings-row">
+          <label>Seu nome<input id="host-name" maxlength="40" placeholder="Como aparece para os amigos" /></label>
+          <label>Câmera<select id="cam-device"></select></label>
+        </div>
+        <div class="button-row">
+          <button id="cam-toggle">📷 Ligar câmera</button>
+          <button id="float-toggle" title="Janela pequena, sempre por cima, para ver os amigos enquanto assiste">
+            🗗 Janela flutuante
+          </button>
+        </div>
+        <p class="muted small">
+          A janela flutuante fica por cima do player (ex: VLC em tela cheia) e não aparece na transmissão.
+        </p>
 
         <button id="start" class="primary big" disabled>Iniciar transmissão</button>
 

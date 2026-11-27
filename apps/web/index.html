@@ -34,6 +34,8 @@
     <section id="stage" class="stage" hidden>
       <video id="video" playsinline autoplay></video>
 
+      <div id="cams" class="gallery-strip" hidden></div>
+
       <div id="overlay" class="overlay">
         <div class="overlay-box">
           <div id="spinner" class="spinner"></div>
@@ -47,6 +49,8 @@
       <div id="controls" class="controls">
         <span id="title" class="title"></span>
         <div class="spacer"></div>
+        <button id="cam-toggle" class="icon" title="Ligar minha câmera" disabled>📷</button>
+        <button id="strip-toggle" class="icon" title="Mostrar/esconder câmeras (C)">👥</button>
         <button id="mute" class="icon" title="Silenciar (M)">🔊</button>
         <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume" />
         <button id="stats-toggle" class="icon" title="Estatísticas (S)">📊</button>
@@ -54,6 +58,7 @@
       </div>
 
       <pre id="stats" class="stats" hidden></pre>
+      <div id="toast" class="toast" hidden></div>
     </section>
 
     <script type="module" src="/src/main.ts"></script>

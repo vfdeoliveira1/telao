@@ -4,8 +4,10 @@ import {
   AUDIO_BITRATE,
   createHost,
   generateRejoinToken,
+  HOST_CAM_ID,
   videoBitrateFor,
   type HostSignaling,
+  type Message,
   type QualityPreset,
   type SignalingState,
   type StatsMessage,
@@ -47,9 +49,18 @@ export interface HostSettings {
   quality: QualityPreset;
 }
 
+export interface CamView {
+  /** peer id do espectador */
+  id: string;
+  name: string;
+  stream: MediaStream;
+}
+
 export interface HostEvents {
   onSignaling(state: SignalingState, detail?: string): void;
   onViewersChanged(viewers: ViewerView[]): void;
+  /** Webcams dos espectadores (a do host o app já conhece). */
+  onCamsChanged(cams: CamView[]): void;
   /** Alguém novo pediu para assistir. */
   onRequest(name: string): void;
   /** Alguém voltou com a ficha e foi aceito automaticamente. */
@@ -75,11 +86,17 @@ export class Host {
   /** fichas entregues nesta transmissão → nome */
   private readonly tokens = new Map<string, string>();
   private readonly statsTimer: ReturnType<typeof setInterval>;
+  /** webcams dos espectadores, por peer id (o host repassa para os outros) */
+  private readonly cams = new Map<string, { name: string; stream: MediaStream }>();
+  private localCam: { name: string; stream: MediaStream } | null = null;
 
   constructor(
     code: string,
+    /** stream da captura; a track de vídeo pode ser trocada no lugar (ver setSource) */
     private readonly stream: MediaStream,
-    private readonly sourceTitle: string,
+    private sourceTitle: string,
+    /** false = só câmera (a track de vídeo do stream é reserva) */
+    private hasVideo: boolean,
     private settings: HostSettings,
     private readonly events: HostEvents,
   ) {
@@ -125,13 +142,36 @@ export class Host {
         console.info(LOG, 'conectado', link.name);
         entry.pc = pc;
         entry.view.status = 'connected';
-        link.send({ type: 'status', paused: false, sourceTitle: this.sourceTitle });
+        link.send(this.statusMessage());
+        // se a janela mudou enquanto esta conexão negociava, manda a track atual
+        void this.syncVideo(pc);
+        // quem chega recebe as webcams que já estão ligadas
+        if (this.localCam) link.sendCam(HOST_CAM_ID, this.localCam.name, this.localCam.stream);
+        for (const [id, cam] of this.cams) link.sendCam(id, cam.name, cam.stream);
         void this.applyEncoding();
         this.emit();
+      },
+      onCam: (stream) => {
+        if (this.entries.get(link.id) !== entry) return;
+        if (stream) {
+          console.info(LOG, 'webcam ligada:', link.name);
+          this.cams.set(link.id, { name: link.name, stream });
+          for (const other of this.connectedEntries()) {
+            if (other !== entry) other.link.sendCam(link.id, link.name, stream);
+          }
+        } else {
+          console.info(LOG, 'webcam desligada:', link.name);
+          this.dropCam(link.id);
+        }
+        this.emitCams();
       },
       onClose: () => {
         console.info(LOG, 'saiu', link.name);
         if (this.entries.get(link.id) === entry) this.entries.delete(link.id);
+        if (this.cams.has(link.id)) {
+          this.dropCam(link.id);
+          this.emitCams();
+        }
         void this.applyEncoding();
         this.emit();
       },
@@ -177,12 +217,65 @@ export class Host {
     void this.applyEncoding();
   }
 
+  /**
+   * A captura trocou a track de vídeo do stream (compartilhou/trocou/parou a janela).
+   * Faz replaceTrack em todo mundo (sem renegociar) e avisa os espectadores.
+   */
+  async setSource(title: string, hasVideo: boolean): Promise<void> {
+    this.sourceTitle = title;
+    this.hasVideo = hasVideo;
+    const connected = this.connectedEntries();
+    await Promise.all(connected.map((e) => this.syncVideo(e.pc!)));
+    for (const e of connected) e.link.send(this.statusMessage());
+    void this.applyEncoding();
+  }
+
+  private statusMessage(): Message {
+    return { type: 'status', paused: false, sourceTitle: this.sourceTitle, video: this.hasVideo };
+  }
+
+  private async syncVideo(pc: RTCPeerConnection): Promise<void> {
+    const track = this.stream.getVideoTracks()[0] ?? null;
+    const sender = pc.getTransceivers().find((t) => t.receiver.track.kind === 'video')?.sender;
+    if (!sender || sender.track === track) return;
+    try {
+      await sender.replaceTrack(track);
+    } catch (err) {
+      console.warn(LOG, 'replaceTrack falhou', err);
+    }
+  }
+
+  /** Liga (stream) ou desliga (null) a webcam do host para todos os espectadores. */
+  setLocalCam(name: string, stream: MediaStream | null): void {
+    this.localCam = stream ? { name, stream } : null;
+    for (const e of this.connectedEntries()) {
+      if (stream) e.link.sendCam(HOST_CAM_ID, name, stream);
+      else e.link.stopCam(HOST_CAM_ID);
+    }
+  }
+
   stop(): void {
     clearInterval(this.statsTimer);
     this.signaling.destroy('A transmissão terminou.');
     this.entries.clear();
     this.tokens.clear();
+    this.cams.clear();
     this.emit();
+    this.emitCams();
+  }
+
+  private connectedEntries(): Entry[] {
+    return [...this.entries.values()].filter((e) => e.pc !== null);
+  }
+
+  /** Tira a webcam de um espectador de todo mundo. */
+  private dropCam(ownerId: string): void {
+    this.cams.delete(ownerId);
+    for (const e of this.entries.values()) e.link.stopCam(ownerId);
+  }
+
+  private emitCams(): void {
+    this.events.onCamsChanged([...this.cams].map(([id, c]) => ({ id, name: c.name, stream: c.stream })));
   }
 
   /** Bitrate dividido entre os espectadores + fps máximo do preset. */

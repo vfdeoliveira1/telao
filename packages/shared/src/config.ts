@@ -46,6 +46,21 @@ export const VIDEO_START_BITRATE_KBPS = 3000;
 /** Bitrate do Opus estéreo (bps). */
 export const AUDIO_BITRATE = 128_000;
 
+// ---------- Webcam ----------
+
+/** Webcam: só vídeo (a voz continua no Discord), leve para não competir com o filme. */
+export const CAM_BITRATE = 350_000;
+export const CAM_FRAME_RATE = 24;
+
+export const CAM_CONSTRAINTS: MediaTrackConstraints = {
+  width: { ideal: 640, max: 1280 },
+  height: { ideal: 360, max: 720 },
+  frameRate: { ideal: CAM_FRAME_RATE, max: 30 },
+};
+
+/** Id da câmera do host nas mensagens/metadados (os espectadores usam o peer id). */
+export const HOST_CAM_ID = 'host';
+
 /**
  * Bitrate de vídeo por espectador.
  * `budget` é o máximo com 1 espectador (depende do preset de qualidade).

@@ -102,6 +102,17 @@ telao/
 - Áudio: Opus estéreo, 128 kbps, sem processamento de voz. Na SDP: `stereo=1; sprop-stereo=1; maxaveragebitrate=128000`. Na captura: `echoCancellation/noiseSuppression/autoGainControl = false`.
 - Espectador: `<video playsinline>` com botão "clique para ativar o som" (política de autoplay dos navegadores).
 
+### Webcams (branch `feature/webcam`)
+
+- Qualquer um (host ou espectador aceito) pode ligar a webcam. Só vídeo (a voz é no Discord), 640×360 @ 24 fps, ~350 kbps (`CAM_*` em `config.ts`).
+- Topologia continua em estrela: o espectador manda a webcam para o host, e o host repassa para os outros (re-encode no host). Sem conexão direta entre espectadores.
+- Cada webcam é uma `MediaConnection` própria do PeerJS com `metadata { type: 'cam', owner, name }` (a chamada principal tem `type: 'main'`). Ligar/desligar câmera não renegocia a transmissão. Dono `host` = webcam do host (`HOST_CAM_ID`).
+- UI compartilhada em `packages/shared/src/gallery.ts` (+ `gallery.css`): transmissão no palco e faixa de miniaturas (direita; embaixo com tela em pé). Com webcam no palco o vídeo principal só fica invisível, o som do filme continua.
+- **Fixar em duas etapas:** clicar numa miniatura faz ela cobrir o app/site inteiro (sem tela cheia) e mostra a barra do fixado com "Tela cheia", 👥 e "Desafixar". Sair da tela cheia mantém fixado; Esc (fora da tela cheia) desafixa.
+- **Transmissão só com câmera:** sem janela escolhida, o host pode iniciar se a webcam estiver ligada (padrão "Sem áudio"). A chamada principal leva uma **track de vídeo reserva** (canvas preto, `captureStream(0)`: sem quadros, sem banda) e o `status` vai com `video: false`; a galeria põe uma webcam no palco (a do host primeiro).
+- **Janela ao vivo:** o host pode compartilhar, trocar ou parar de compartilhar a janela sem parar a transmissão. `Capture.setWindow()` troca a track de vídeo do stream no lugar e `Host.setSource()` faz `replaceTrack` em todos os espectadores (sem renegociar) e manda `status { video }`. Se a janela compartilhada fechar com câmeras ligadas, volta para só câmera em vez de encerrar.
+- Desktop: além da galeria no painel, uma **janela flutuante** sempre por cima (`renderer/floating.ts`, `about:blank` aberto com `window.open` e montado pelo renderer principal) para o host ver os amigos por cima do VLC. A captura de janela não pega janelas sobrepostas.
+
 ### DataChannel (`protocol.ts`)
 
 Mensagens JSON com campo `type`:

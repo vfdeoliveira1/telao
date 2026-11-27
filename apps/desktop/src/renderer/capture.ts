@@ -157,46 +157,94 @@ export function cleanIpcError(err: unknown): string {
 
 // ---------- Captura ----------
 
+/**
+ * Track de vídeo reserva (preta, sem quadros = sem banda) para a transmissão só com câmera.
+ * Ela garante que a conexão já tenha um "lugar" para vídeo: compartilhar uma janela depois
+ * é só um replaceTrack, sem renegociar com os espectadores.
+ */
+function placeholderVideoTrack(): MediaStreamTrack {
+  const canvas = document.createElement('canvas');
+  canvas.width = 640;
+  canvas.height = 360;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+  const track = canvas.captureStream(0).getVideoTracks()[0];
+  if (!track) throw new Error('não foi possível criar a track reserva');
+  return track;
+}
+
+async function captureWindowVideo(sourceId: string, quality: QualityPreset, withSystemAudio: boolean) {
+  await window.telao.selectSource(sourceId);
+  const display = await navigator.mediaDevices.getDisplayMedia({
+    video: videoConstraints(quality),
+    audio: withSystemAudio ? RAW_AUDIO : false,
+  });
+  const video = display.getVideoTracks()[0];
+  if (!video) {
+    display.getTracks().forEach((t) => t.stop());
+    throw new Error('captura sem vídeo');
+  }
+  video.contentHint = 'motion';
+  console.info(LOG, 'vídeo', video.getSettings());
+  return { display, video };
+}
+
 export class Capture {
   private audio: AudioSource = { kind: 'none' };
   private systemStream: MediaStream | null = null;
   private generation = 0;
   private stopped = false;
+  /** vídeo da janela compartilhada (null = só câmera) */
+  private video: MediaStreamTrack | null;
+  private placeholder: MediaStreamTrack | null = null;
+  /** a janela compartilhada foi fechada (a captura já voltou para a reserva) */
+  onWindowClosed: (() => void) | null = null;
 
   private constructor(
     readonly stream: MediaStream,
-    private readonly video: MediaStreamTrack,
+    video: MediaStreamTrack | null,
     private readonly mixer: AudioMixer,
-  ) {}
+  ) {
+    this.video = video;
+    if (video) this.watchEnded(video);
+  }
 
-  /** Captura a janela `sourceId`. Se a fonte de áudio falhar, a captura continua sem áudio e o erro é lançado em `audioError`. */
+  /**
+   * Captura a janela `sourceId` (ou nenhuma, com null: transmissão só com as câmeras).
+   * Se a fonte de áudio falhar, a captura continua sem áudio e o erro vem em `audioError`.
+   */
   static async start(
-    sourceId: string,
+    sourceId: string | null,
     audio: AudioSource,
     quality: QualityPreset,
   ): Promise<{ capture: Capture; audioError: string | null }> {
-    await window.telao.selectSource(sourceId);
     const mixer = await AudioMixer.create();
 
+    if (sourceId === null) {
+      console.info(LOG, 'transmissão só com câmeras (sem janela)');
+      const placeholder = placeholderVideoTrack();
+      const capture = new Capture(new MediaStream([placeholder, mixer.track]), null, mixer);
+      capture.placeholder = placeholder;
+      let audioError: string | null = null;
+      try {
+        await capture.setAudio(audio);
+      } catch (err) {
+        audioError = cleanIpcError(err);
+      }
+      return { capture, audioError };
+    }
+
     let display: MediaStream;
+    let video: MediaStreamTrack;
     try {
-      display = await navigator.mediaDevices.getDisplayMedia({
-        video: videoConstraints(quality),
-        audio: audio.kind === 'system' ? RAW_AUDIO : false,
-      });
+      ({ display, video } = await captureWindowVideo(sourceId, quality, audio.kind === 'system'));
     } catch (err) {
       mixer.close();
       throw err;
     }
-
-    const video = display.getVideoTracks()[0];
-    if (!video) {
-      display.getTracks().forEach((t) => t.stop());
-      mixer.close();
-      throw new Error('captura sem vídeo');
-    }
-    video.contentHint = 'motion';
-    console.info(LOG, 'vídeo', video.getSettings());
 
     const capture = new Capture(new MediaStream([video, mixer.track]), video, mixer);
     let audioError: string | null = null;
@@ -222,8 +270,49 @@ export class Capture {
     return this.audio;
   }
 
-  get videoTrack(): MediaStreamTrack {
+  /** vídeo da janela compartilhada; null na transmissão só com câmeras */
+  get videoTrack(): MediaStreamTrack | null {
     return this.video;
+  }
+
+  get hasWindow(): boolean {
+    return this.video !== null;
+  }
+
+  /**
+   * Compartilha outra janela (sourceId) ou para de compartilhar (null) sem parar a
+   * transmissão. A track do `stream` é trocada no lugar; o Host faz o replaceTrack.
+   */
+  async setWindow(sourceId: string | null, quality: QualityPreset): Promise<void> {
+    if (this.stopped) return;
+    let next: MediaStreamTrack;
+    let isWindow: boolean;
+    if (sourceId) {
+      // o áudio fica com a fonte de áudio atual (o loopback do sistema tem captura própria)
+      ({ video: next } = await captureWindowVideo(sourceId, quality, false));
+      isWindow = true;
+    } else {
+      this.placeholder ??= placeholderVideoTrack();
+      next = this.placeholder;
+      isWindow = false;
+    }
+    const previous = this.stream.getVideoTracks()[0];
+    if (previous && previous !== next) this.stream.removeTrack(previous);
+    if (!this.stream.getVideoTracks().includes(next)) this.stream.addTrack(next);
+    // a janela anterior para (a reserva é reaproveitada)
+    if (this.video && this.video !== next) this.video.stop();
+    this.video = isWindow ? next : null;
+    if (isWindow) this.watchEnded(next);
+    console.info(LOG, isWindow ? 'janela trocada ao vivo' : 'parou de compartilhar janela');
+  }
+
+  private watchEnded(track: MediaStreamTrack): void {
+    track.addEventListener('ended', () => {
+      // só reage se ainda for a janela atual (trocar de janela também encerra a anterior)
+      if (this.video !== track || this.stopped) return;
+      console.info(LOG, 'janela compartilhada fechada');
+      this.onWindowClosed?.();
+    });
   }
 
   level(): number {
@@ -232,6 +321,7 @@ export class Capture {
 
   /** Troca resolução/fps da captura ao vivo. */
   async setQuality(quality: QualityPreset): Promise<void> {
+    if (!this.video) return;
     await this.video.applyConstraints(videoConstraints(quality));
     console.info(LOG, 'qualidade', quality.id, this.video.getSettings());
   }
@@ -280,7 +370,8 @@ export class Capture {
     this.stopped = true;
     this.generation++;
     void this.teardownAudio();
-    this.video.stop();
+    this.video?.stop();
+    this.placeholder?.stop();
     this.mixer.close();
   }
 

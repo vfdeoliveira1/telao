@@ -40,6 +40,11 @@ export async function getSourceById(id: string): Promise<DesktopCapturerSource |
   return found;
 }
 
+export async function getFirstScreen(): Promise<DesktopCapturerSource | null> {
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+  return sources[0] ?? null;
+}
+
 /** `window:<HWND>:0` → HWND. Usado na Fase 2 para achar o PID (pidFromHwnd). */
 export function hwndFromSourceId(id: string): bigint | null {
   const m = /^window:(\d+):/.exec(id);

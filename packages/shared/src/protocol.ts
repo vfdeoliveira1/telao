@@ -25,6 +25,8 @@ export interface StatusMessage {
   type: 'status';
   paused: boolean;
   sourceTitle: string;
+  /** false = host transmitindo só a câmera (a track de vídeo principal é só reserva) */
+  video: boolean;
 }
 
 /** Espectador → host: estatísticas a cada 2 s. */
@@ -61,7 +63,8 @@ export type Message =
 export const MAX_NAME_LENGTH = 40;
 const MAX_TEXT_LENGTH = 500;
 
-function cleanText(value: unknown, max: number): string | null {
+/** Limpa texto vindo do outro lado (caracteres de controle, espaços, tamanho). `null` se não for string. */
+export function cleanText(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null;
   // remove caracteres de controle
   return value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, max);
@@ -95,7 +98,7 @@ export function parseMessage(data: unknown): Message | null {
     case 'status': {
       const sourceTitle = cleanText(d.sourceTitle, 200);
       if (sourceTitle === null || typeof d.paused !== 'boolean') return null;
-      return { type: 'status', paused: d.paused, sourceTitle };
+      return { type: 'status', paused: d.paused, sourceTitle, video: typeof d.video === 'boolean' ? d.video : true };
     }
     case 'stats':
       return {

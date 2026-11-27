@@ -1,0 +1,189 @@
+/* Galeria de webcams (site e app).
+   O stage precisa estar posicionado (relative/fixed/absolute) — cada app define o seu;
+   aqui não, para não sobrescrever o `position: fixed` do site.
+   Variável opcional no stage: --gallery-bottom (espaço livre embaixo, ex: barra de controles) */
+
+/* webcam no palco, por cima do vídeo principal */
+.gallery-stage-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  z-index: 1;
+}
+
+.gallery-stage-video[hidden] {
+  display: none !important;
+}
+
+.gallery-stage-video.mirrored,
+.gallery-tile.mirrored video {
+  transform: scaleX(-1);
+}
+
+/* fixado (etapa 1): o palco cobre a janela inteira, sem tela cheia */
+.gallery-cover {
+  position: fixed !important;
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  z-index: 1000 !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+}
+
+.gallery-pinbar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 6px;
+  background: rgba(13, 15, 20, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+  transition: opacity 0.25s;
+}
+
+.gallery-pinbar[hidden] {
+  display: none !important;
+}
+
+.gallery-pinbar-label {
+  padding: 0 6px;
+  font-size: 13px;
+  color: #e8eaf0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.gallery-pinbar button {
+  flex: none;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  color: #e8eaf0;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 7px;
+  padding: 6px 10px;
+}
+
+.gallery-pinbar button:hover {
+  border-color: #e8b04a;
+  color: #e8b04a;
+}
+
+/* vídeo principal escondido atrás da webcam fixada (continua tocando o som) */
+.gallery-behind {
+  opacity: 0;
+}
+
+.gallery-strip {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: var(--gallery-bottom, 12px);
+  z-index: 2;
+  width: clamp(120px, 15vw, 220px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  pointer-events: none;
+  scrollbar-width: thin;
+}
+
+.gallery-strip[hidden] {
+  display: none !important;
+}
+
+.gallery-tile {
+  position: relative;
+  flex: none;
+  aspect-ratio: 16 / 9;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #111;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.gallery-tile[hidden] {
+  display: none !important;
+}
+
+.gallery-tile:hover,
+.gallery-tile:focus-visible {
+  border-color: #e8b04a;
+  outline: none;
+}
+
+.gallery-tile video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gallery-label {
+  position: absolute;
+  left: 6px;
+  bottom: 4px;
+  max-width: calc(100% - 34px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: #fff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.gallery-pin {
+  position: absolute;
+  top: 4px;
+  right: 6px;
+  font-size: 14px;
+  opacity: 0;
+  transition: opacity 0.15s;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+
+.gallery-tile:hover .gallery-pin,
+.gallery-tile:focus-visible .gallery-pin {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .gallery-pin {
+    opacity: 0.85;
+  }
+}
+
+/* tela em pé (celular): faixa horizontal embaixo */
+@media (max-aspect-ratio: 1/1) {
+  .gallery-strip {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    height: clamp(64px, 13vh, 110px);
+    flex-direction: row;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .gallery-tile {
+    height: 100%;
+  }
+}
