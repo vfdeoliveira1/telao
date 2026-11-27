@@ -36,6 +36,15 @@
 
       <div id="cams" class="gallery-strip" hidden></div>
 
+      <aside id="chat-panel" class="chat-panel" hidden>
+        <div class="chat-head">
+          <strong>Chat</strong>
+          <button id="chat-close" class="icon" title="Fechar chat">✕</button>
+        </div>
+        <div id="chat" class="chat-body"></div>
+      </aside>
+      <div id="chat-peek" class="chat-peek"></div>
+
       <div id="overlay" class="overlay">
         <div class="overlay-box">
           <div id="spinner" class="spinner"></div>
@@ -49,6 +58,7 @@
       <div id="controls" class="controls">
         <span id="title" class="title"></span>
         <div class="spacer"></div>
+        <button id="chat-toggle" class="icon badge-host" title="Chat (Enter)">💬<span id="chat-badge" class="badge" hidden></span></button>
         <button id="cam-toggle" class="icon" title="Ligar minha câmera" disabled>📷</button>
         <button id="strip-toggle" class="icon" title="Mostrar/esconder câmeras (C)">👥</button>
         <button id="mute" class="icon" title="Silenciar (M)">🔊</button>

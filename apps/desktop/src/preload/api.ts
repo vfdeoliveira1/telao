@@ -28,13 +28,31 @@ export interface AudioSupport {
   error: string | null;
 }
 
+export interface TrayState {
+  live: boolean;
+  /** espectadores conectados */
+  viewers: number;
+  /** link da sala (para "Copiar link" na bandeja) */
+  link: string | null;
+}
+
+/** Comandos que o main manda para o renderer (menu da bandeja). */
+export type AppCommand = 'stop';
+
 export interface TelaoApi {
   listSources(): Promise<SourceInfo[]>;
   /** Define a fonte que o próximo getDisplayMedia() vai receber. */
   selectSource(id: string): Promise<void>;
   copyText(text: string): Promise<void>;
-  /** Pisca a janela na barra de tarefas (ex: alguém pediu para assistir). */
-  requestAttention(): Promise<void>;
+  /**
+   * Chama a atenção (ex: alguém pediu para assistir): pisca a janela na barra de tarefas;
+   * se o app estiver escondido na bandeja, mostra uma notificação com `message`.
+   */
+  requestAttention(message?: string): Promise<void>;
+  /** Atualiza o ícone da bandeja (status, link). Também decide se fechar a janela só esconde. */
+  setTrayState(state: TrayState): void;
+  /** Comando vindo da bandeja (ex: parar transmissão). Retorna função para cancelar. */
+  onCommand(callback: (cmd: AppCommand) => void): () => void;
 
   // ---- áudio por processo (Fase 2) ----
   audioSupport(): Promise<AudioSupport>;
@@ -60,6 +78,8 @@ export const IPC = {
   selectSource: 'sources:select',
   copyText: 'clipboard:write',
   requestAttention: 'window:attention',
+  trayState: 'tray:state',
+  command: 'app:command',
   audioSupport: 'audio:support',
   processForSource: 'audio:process-for-source',
   listAudioProcesses: 'audio:list',

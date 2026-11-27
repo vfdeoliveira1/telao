@@ -2,16 +2,25 @@
 
 import { app, BrowserWindow, clipboard, ipcMain, session, shell } from 'electron';
 import { join } from 'node:path';
-import { IPC } from '../preload/api';
+import { IPC, type AppCommand } from '../preload/api';
 import { audioSupport, listAudioProcesses, processForSource, startProcessAudio, stopProcessAudio } from './audio';
+import { AppTray, resourcePath } from './tray';
 import { getFirstScreen, getSourceById, listSources } from './windows';
 
 const LOG = '[capture]';
 /** mesmo nome usado em renderer/floating.ts */
 const FLOATING_WINDOW_NAME = 'telao-cams';
+const APP_ID = 'io.github.vfdeoliveira1.telao';
 
 let mainWindow: BrowserWindow | null = null;
 let selectedSourceId: string | null = null;
+let tray: AppTray | null = null;
+let quitting = false;
+let trayHintShown = false;
+
+function sendCommand(cmd: AppCommand): void {
+  mainWindow?.webContents.send(IPC.command, cmd);
+}
 
 function createWindow(): void {
   const win = new BrowserWindow({
@@ -20,6 +29,7 @@ function createWindow(): void {
     minWidth: 860,
     minHeight: 560,
     title: 'Telão',
+    icon: resourcePath('icon.png'),
     backgroundColor: '#0d0f14',
     autoHideMenuBar: true,
     show: false,
@@ -36,6 +46,19 @@ function createWindow(): void {
 
   win.once('ready-to-show', () => win.show());
   win.on('focus', () => win.flashFrame(false));
+  // durante a transmissão, fechar a janela só esconde na bandeja (não derruba os amigos)
+  win.on('close', (ev) => {
+    if (quitting || !tray?.live) return;
+    ev.preventDefault();
+    win.hide();
+    if (!trayHintShown) {
+      trayHintShown = true;
+      tray.notify(
+        'O Telão continua transmitindo',
+        'Ele ficou na bandeja, perto do relógio. Clique no ícone para abrir; "Sair" no menu encerra.',
+      );
+    }
+  });
   win.on('closed', () => {
     mainWindow = null;
     // fecha a janela flutuante junto, senão o app continua aberto
@@ -100,8 +123,24 @@ function registerIpc(): void {
     if (typeof text === 'string') clipboard.writeText(text.slice(0, 2000));
   });
 
-  ipcMain.handle(IPC.requestAttention, () => {
-    if (mainWindow && !mainWindow.isFocused()) mainWindow.flashFrame(true);
+  ipcMain.handle(IPC.requestAttention, (_ev, message: unknown) => {
+    const win = mainWindow;
+    if (!win || win.isFocused()) return;
+    win.flashFrame(true);
+    // escondido na bandeja ou minimizado: a barra de tarefas não ajuda, usa notificação
+    if (typeof message === 'string' && (!win.isVisible() || win.isMinimized())) {
+      tray?.notify('Telão', message.slice(0, 200));
+    }
+  });
+
+  ipcMain.on(IPC.trayState, (_ev, state: unknown) => {
+    if (!state || typeof state !== 'object') return;
+    const s = state as Record<string, unknown>;
+    tray?.update({
+      live: s.live === true,
+      viewers: typeof s.viewers === 'number' && s.viewers >= 0 ? Math.floor(s.viewers) : 0,
+      link: typeof s.link === 'string' && s.link.startsWith('http') ? s.link.slice(0, 500) : null,
+    });
   });
 
   ipcMain.handle(IPC.audioSupport, () => audioSupport());
@@ -152,19 +191,22 @@ function setupCapture(): void {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
+  // notificações do Windows aparecem com o nome do app
+  app.setAppUserModelId(APP_ID);
+
+  app.on('second-instance', () => tray?.showWindow());
 
   void app.whenReady().then(() => {
     setupCapture();
     registerIpc();
     createWindow();
+    tray = new AppTray(() => mainWindow, sendCommand);
   });
 
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => stopProcessAudio());
+  app.on('before-quit', () => {
+    quitting = true;
+    stopProcessAudio();
+  });
+  app.on('will-quit', () => tray?.destroy());
 }

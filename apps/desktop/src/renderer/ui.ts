@@ -2,6 +2,7 @@
 
 import {
   CAM_CONSTRAINTS,
+  ChatView,
   DEFAULT_CODEC,
   DEFAULT_QUALITY_ID,
   Gallery,
@@ -12,6 +13,7 @@ import {
   roomLink,
   VIDEO_CODECS,
   WEB_URL,
+  type ChatEntry,
   type QualityPreset,
   type SignalingState,
   type VideoCodec,
@@ -77,7 +79,33 @@ const gallery = new Gallery({
   strip: byId('cams'),
   mainLabel: 'Transmissão',
 });
-const floating = new FloatingCams((open) => floatBtn.classList.toggle('active', open));
+const floating = new FloatingCams({
+  onOpenChange: (open) => floatBtn.classList.toggle('active', open),
+  onChatSend: (text) => sendChat(text),
+});
+
+// ---------- Chat ----------
+
+const chatView = new ChatView(byId('chat'), {
+  placeholder: 'Mensagem para a sala…',
+  onSend: (text) => sendChat(text),
+});
+
+function addChat(entry: ChatEntry): void {
+  chatView.add(entry);
+  floating.addChat(entry);
+}
+
+function sendChat(text: string): void {
+  if (!host) return;
+  host.sendChat(hostName(), text);
+  addChat({ from: '', text, self: true });
+}
+
+function setChatEnabled(enabled: boolean): void {
+  chatView.setEnabled(enabled, enabled ? undefined : 'Inicie a transmissão para conversar');
+  floating.setChatEnabled(enabled);
+}
 
 let roomCode = generateRoomCode();
 let sources: SourceInfo[] = [];
@@ -221,6 +249,16 @@ function renderControls(): void {
   copyBtn.disabled = !live;
   copyBtn.title = live ? '' : 'Inicie a transmissão primeiro';
   renderVideoHint();
+  syncTray();
+}
+
+// ---------- Bandeja ----------
+
+let connectedViewers = 0;
+
+function syncTray(): void {
+  const live = host !== null;
+  window.telao.setTrayState({ live, viewers: live ? connectedViewers : 0, link: live ? linkInput.value : null });
 }
 
 // ---------- Fontes de vídeo ----------
@@ -433,13 +471,14 @@ async function start(): Promise<void> {
   host = new Host(roomCode, capture.stream, title, capture.hasWindow, currentSettings(), {
     onRejoin: (name) => toast(`${name} reconectou`),
     onCamsChanged: renderViewerCams,
+    onChat: (from, text) => addChat({ from, text }),
     onSignaling: (state, detail) => {
       setSignal(state, detail);
       if (state === 'error') toast(`Erro na sinalização: ${detail ?? 'desconhecido'}`, true);
     },
     onViewersChanged: renderViewers,
     onRequest: (name) => {
-      void window.telao.requestAttention();
+      void window.telao.requestAttention(`${name} quer assistir. Abra o Telão para aceitar.`);
       toast(`${name} quer assistir`);
     },
     onIncoming: () => toast('Alguém está conectando…'),
@@ -447,6 +486,7 @@ async function start(): Promise<void> {
       toast('Alguém tentou conectar, mas a conexão direta não completou (firewall, VPN ou rede).', true),
   });
   if (myCam) host.setLocalCam(hostName(), myCam);
+  setChatEnabled(true);
   starting = false;
   startMeter();
   renderControls();
@@ -534,6 +574,7 @@ function stop(): void {
   livePicking = false;
   host?.stop();
   host = null;
+  setChatEnabled(false);
   capture?.stop();
   capture = null;
   gallery.unpin();
@@ -683,6 +724,11 @@ function formatSend(s: SendStats | null): string {
 }
 
 function renderViewers(viewers: ViewerView[]): void {
+  const connected = viewers.filter((v) => v.status === 'connected').length;
+  if (connected !== connectedViewers) {
+    connectedViewers = connected;
+    syncTray();
+  }
   viewersList.replaceChildren();
   if (!viewers.length) {
     viewersList.append(
@@ -767,6 +813,14 @@ newCodeBtn.addEventListener('click', () => {
   toast('Novo código gerado. O link antigo deixou de valer.');
 });
 
+// menu da bandeja
+window.telao.onCommand((cmd) => {
+  if (cmd === 'stop' && host) {
+    stop();
+    toast('Transmissão parada pela bandeja.');
+  }
+});
+
 window.telao.onAudioError((message) => {
   toast(`O áudio parou: ${message}`, true);
   if (capture) void capture.setAudio({ kind: 'none' }).finally(() => void refreshAudioOptions(false));
@@ -782,6 +836,7 @@ window.addEventListener('beforeunload', () => {
 async function init(): Promise<void> {
   initVideoSettings();
   hostNameInput.value = storageGet(HOST_NAME_KEY) ?? '';
+  setChatEnabled(false);
   renderCamButton();
   void refreshCamDevices();
   renderLink();

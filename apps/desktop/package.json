@@ -1,7 +1,7 @@
 {
   "name": "@telao/desktop",
   "productName": "Telão",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Telão Desktop: transmite uma janela (vídeo + áudio) para amigos via P2P",
   "author": "vfdeoliveira1",
@@ -10,6 +10,7 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
+    "icons": "node scripts/make-icons.mjs",
     "dist": "electron-vite build && electron-builder --win --config electron-builder.yml",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json"
   },

@@ -2,6 +2,7 @@
 
 import {
   CAM_CONSTRAINTS,
+  ChatView,
   createViewer,
   Gallery,
   HOST_CAM_ID,
@@ -110,6 +111,7 @@ function stopMyCam(): void {
 /** Webcams dos outros somem quando a conexão cai; a minha fica (e volta a ser enviada ao reconectar). */
 function setWatching(value: boolean): void {
   watching = value;
+  chat.setEnabled(value, value ? undefined : 'Sem conexão com a sala');
   if (!value) gallery.clearCams();
   if (myCam) gallery.setCam(SELF_CAM_ID, 'Você', myCam, true);
   renderCamButton();
@@ -117,6 +119,67 @@ function setWatching(value: boolean): void {
 
 camBtn.addEventListener('click', () => void toggleCam());
 byId('strip-toggle').addEventListener('click', () => gallery.toggleStrip());
+
+// ---------- Chat ----------
+
+const PEEK_MS = 6000;
+const MAX_PEEKS = 3;
+const chatPanel = byId<HTMLElement>('chat-panel');
+const chatPeek = byId<HTMLElement>('chat-peek');
+const chatBadge = byId<HTMLElement>('chat-badge');
+let unread = 0;
+
+const chat = new ChatView(byId('chat'), {
+  placeholder: 'Mensagem para a sala…',
+  onSend: (text) => {
+    if (!session || !watching) return;
+    session.send({ type: 'chat', text });
+    chat.add({ from: '', text, self: true });
+  },
+});
+chat.setEnabled(false, 'Entre na sala para conversar');
+
+function renderBadge(): void {
+  chatBadge.hidden = unread === 0;
+  chatBadge.textContent = unread > 9 ? '9+' : String(unread);
+}
+
+function openChat(focus: boolean): void {
+  chatPanel.hidden = false;
+  chatPeek.replaceChildren();
+  unread = 0;
+  renderBadge();
+  if (focus) chat.focus();
+}
+
+function closeChat(): void {
+  chatPanel.hidden = true;
+}
+
+/** Com o painel fechado, a mensagem aparece um pouco e some. */
+function peek(from: string, text: string): void {
+  const item = document.createElement('div');
+  item.className = 'chat-peek-item';
+  const name = document.createElement('strong');
+  name.textContent = from;
+  item.append(name, text);
+  chatPeek.append(item);
+  while (chatPeek.childElementCount > MAX_PEEKS) chatPeek.firstElementChild?.remove();
+  setTimeout(() => item.classList.add('fading'), PEEK_MS);
+  setTimeout(() => item.remove(), PEEK_MS + 600);
+}
+
+function receiveChat(from: string, text: string): void {
+  chat.add({ from, text });
+  if (chatPanel.hidden) {
+    unread++;
+    renderBadge();
+    peek(from, text);
+  }
+}
+
+byId('chat-toggle').addEventListener('click', () => (chatPanel.hidden ? openChat(true) : closeChat()));
+byId('chat-close').addEventListener('click', closeChat);
 
 const code = parseRoomCode(location.hash);
 window.addEventListener('hashchange', () => location.reload());
@@ -314,7 +377,9 @@ function connect(roomCode: string, name: string): void {
       },
       onMessage(msg) {
         if (session !== current) return;
-        if (msg.type === 'welcome') {
+        if (msg.type === 'chat') {
+          receiveChat(msg.from ?? 'Alguém', msg.text);
+        } else if (msg.type === 'welcome') {
           saveToken(roomCode, msg.token);
         } else if (msg.type === 'status') {
           player.setTitle(msg.sourceTitle);
@@ -368,6 +433,10 @@ document.addEventListener('keydown', (ev) => {
       break;
     case 'c':
       gallery.toggleStrip();
+      break;
+    case 'enter':
+      ev.preventDefault();
+      openChat(true);
       break;
   }
 });

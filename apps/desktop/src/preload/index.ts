@@ -7,7 +7,15 @@ const api: TelaoApi = {
   listSources: () => ipcRenderer.invoke(IPC.listSources),
   selectSource: (id) => ipcRenderer.invoke(IPC.selectSource, id),
   copyText: (text) => ipcRenderer.invoke(IPC.copyText, text),
-  requestAttention: () => ipcRenderer.invoke(IPC.requestAttention),
+  requestAttention: (message) => ipcRenderer.invoke(IPC.requestAttention, message),
+  setTrayState: (state) => ipcRenderer.send(IPC.trayState, state),
+  onCommand: (callback) => {
+    const listener = (_ev: Electron.IpcRendererEvent, cmd: unknown): void => {
+      if (cmd === 'stop') callback(cmd);
+    };
+    ipcRenderer.on(IPC.command, listener);
+    return () => ipcRenderer.removeListener(IPC.command, listener);
+  },
 
   audioSupport: () => ipcRenderer.invoke(IPC.audioSupport),
   processForSource: (sourceId) => ipcRenderer.invoke(IPC.processForSource, sourceId),

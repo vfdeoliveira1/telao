@@ -122,7 +122,13 @@ Mensagens JSON com campo `type`:
 - `bye { reason }`: host encerrou de propósito (parou ou desconectou). O espectador não tenta reconectar; queda sem `bye` = reconexão automática.
 - `status { paused, sourceTitle }`: host avisa mudanças.
 - `stats { rtt, fps, bitrate }`: espectador manda a cada 2 s, e o host mostra no painel.
-- `chat { text }`: opcional, Fase 4.
+- `chat { text, from?, fromId? }`: espectador manda só `text`; o host repassa aos outros preenchendo `from`/`fromId` com o nome que ELE registrou (anti-falsificação) e limita 5 mensagens / 5 s por pessoa. UI em `packages/shared/src/chat.ts` (site: painel à esquerda, tecla Enter; app: embaixo da prévia e na janela flutuante).
+
+### Bandeja e ícone (desktop)
+
+- `src/main/tray.ts`: ícone na bandeja com status (offline / ao vivo · N espectadores) e menu (Abrir, Copiar link, Parar transmissão, Sair). O renderer manda o estado via `setTrayState`.
+- Durante a transmissão, fechar a janela só esconde na bandeja (avisa por notificação na primeira vez). Pedido para assistir com o app escondido vira notificação do Windows.
+- Ícones gerados por `apps/desktop/scripts/make-icons.mjs` (Node puro, sem dependências): `build/icon.ico|png` (exe/instalador) e `resources/tray.ico|icon.png` (runtime). Rodar `npm run icons -w @telao/desktop` depois de mudar o desenho.
 
 ## Segurança
 

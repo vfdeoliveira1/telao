@@ -467,9 +467,18 @@ class PeerJsViewer implements ViewerSignaling {
     this.peer.on('error', (err) => {
       const type = errorType(err);
       console.warn(LOG, 'erro', type, err);
+      // Já conectado: o PeerJS avisa 'peer-unavailable' para QUALQUER mensagem que não chegou
+      // ao host (ex: a chamada da webcam durante uma oscilação da sinalização). A conexão
+      // principal continua; se ela cair de verdade, o 'close' cuida disso.
+      if (this.conn?.open) {
+        if (type === 'peer-unavailable' && this.myCam && !this.myCam.open) {
+          console.warn(LOG, 'webcam não chegou ao host; tente ligar de novo');
+        }
+        return;
+      }
       if (type === 'peer-unavailable') {
         this.finish('error', 'Transmissão não encontrada. Confira o link ou peça um novo para quem está transmitindo.');
-      } else if (!this.conn?.open) {
+      } else {
         this.finish('error', 'Não foi possível conectar. Verifique sua internet e tente de novo.');
       }
     });

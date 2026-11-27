@@ -5,6 +5,7 @@ directories:
   buildResources: build
 files:
   - out/**
+  - resources/**
   - package.json
 asar: true
 # tudo do app é bundlado pelo electron-vite; nada de node_modules no pacote
@@ -13,13 +14,17 @@ npmRebuild: false
 extraResources:
   - from: ../../native/telao-audio/build/Release/telao_audio.node
     to: native/telao_audio.node
+# ícones gerados por scripts/make-icons.mjs
 win:
+  icon: build/icon.ico
   target:
     - nsis
     - portable
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
   artifactName: Telao-Setup-${version}.${ext}
 portable:
   artifactName: Telao-Portatil-${version}.${ext}

@@ -1,0 +1,101 @@
+/* Chat (site, app e janela flutuante). O container define tamanho/posição. */
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 6px;
+  color: #e8eaf0;
+  font-size: 13px;
+}
+
+.chat-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 2px 2px 0;
+  scrollbar-width: thin;
+}
+
+.chat-empty {
+  margin: auto 0;
+  text-align: center;
+  color: #9097a6;
+  font-size: 12px;
+}
+
+.chat-msg {
+  align-self: flex-start;
+  max-width: 92%;
+  padding: 5px 9px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.07);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.chat-msg.self {
+  align-self: flex-end;
+  background: rgba(232, 176, 74, 0.18);
+}
+
+.chat-msg.system {
+  align-self: center;
+  background: none;
+  color: #9097a6;
+  font-size: 12px;
+  font-style: italic;
+}
+
+.chat-from {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: #e8b04a;
+}
+
+.chat-msg.self .chat-from {
+  color: #c9a35c;
+}
+
+.chat-form {
+  display: flex;
+  gap: 6px;
+}
+
+.chat-form input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: #e8eaf0;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid #2a2f3b;
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+
+.chat-form input:focus {
+  outline: 2px solid #e8b04a;
+  outline-offset: -1px;
+}
+
+.chat-form button {
+  flex: none;
+  font: inherit;
+  cursor: pointer;
+  color: #1a1408;
+  background: #e8b04a;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-weight: 600;
+}
+
+.chat-form button:disabled,
+.chat-form input:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

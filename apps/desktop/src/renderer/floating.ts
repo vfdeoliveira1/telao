@@ -3,8 +3,11 @@
 // este renderer monta o DOM dela direto e os MediaStreams funcionam sem cópia.
 // A captura de janela não pega janelas sobrepostas, então ela não aparece na transmissão.
 
+import { ChatView, type ChatEntry } from '@telao/shared';
+
 const LOG = '[capture]';
 export const FLOATING_WINDOW_NAME = 'telao-cams';
+const CHAT_HISTORY = 100;
 
 interface Feed {
   label: string;
@@ -12,12 +15,22 @@ interface Feed {
   mirrored: boolean;
 }
 
+export interface FloatingOptions {
+  onOpenChange(open: boolean): void;
+  /** mensagem digitada no chat da janela flutuante */
+  onChatSend(text: string): void;
+}
+
 export class FloatingCams {
   private win: Window | null = null;
   private grid: HTMLElement | null = null;
+  private chat: ChatView | null = null;
   private readonly feeds = new Map<string, Feed>();
+  /** histórico para mostrar ao (re)abrir a janela */
+  private readonly history: ChatEntry[] = [];
+  private chatEnabled = false;
 
-  constructor(private readonly onOpenChange: (open: boolean) => void) {}
+  constructor(private readonly o: FloatingOptions) {}
 
   get isOpen(): boolean {
     return this.win !== null && !this.win.closed;
@@ -46,23 +59,45 @@ export class FloatingCams {
     doc.body.className = 'float-body';
     this.grid = doc.createElement('div');
     this.grid.className = 'float-grid';
-    doc.body.append(this.grid);
+    const chatBox = doc.createElement('div');
+    chatBox.className = 'float-chat';
+    doc.body.append(this.grid, chatBox);
+    this.chat = new ChatView(chatBox, { onSend: (text) => this.o.onChatSend(text), maxMessages: CHAT_HISTORY });
+    for (const entry of this.history) this.chat.add(entry);
+    this.applyChatEnabled();
     win.addEventListener('pagehide', () => {
       if (this.win !== win) return;
       this.win = null;
       this.grid = null;
-      this.onOpenChange(false);
+      this.chat = null;
+      this.o.onOpenChange(false);
     });
     this.render();
-    this.onOpenChange(true);
+    this.o.onOpenChange(true);
   }
 
   close(): void {
     const win = this.win;
     this.win = null;
     this.grid = null;
+    this.chat = null;
     win?.close();
-    this.onOpenChange(false);
+    this.o.onOpenChange(false);
+  }
+
+  addChat(entry: ChatEntry): void {
+    this.history.push(entry);
+    if (this.history.length > CHAT_HISTORY) this.history.shift();
+    if (this.isOpen) this.chat?.add(entry);
+  }
+
+  setChatEnabled(enabled: boolean): void {
+    this.chatEnabled = enabled;
+    this.applyChatEnabled();
+  }
+
+  private applyChatEnabled(): void {
+    if (this.isOpen) this.chat?.setEnabled(this.chatEnabled, this.chatEnabled ? undefined : 'Inicie a transmissão');
   }
 
   set(id: string, label: string, stream: MediaStream | null, mirrored = false): void {

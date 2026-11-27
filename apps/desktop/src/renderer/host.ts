@@ -61,6 +61,8 @@ export interface HostEvents {
   onViewersChanged(viewers: ViewerView[]): void;
   /** Webcams dos espectadores (a do host o app já conhece). */
   onCamsChanged(cams: CamView[]): void;
+  /** Mensagem de chat de um espectador (já repassada aos outros). */
+  onChat(from: string, text: string): void;
   /** Alguém novo pediu para assistir. */
   onRequest(name: string): void;
   /** Alguém voltou com a ficha e foi aceito automaticamente. */
@@ -78,7 +80,12 @@ interface Entry {
   token: string | null;
   lastBytes: number | null;
   lastTimestamp: number | null;
+  /** horários das últimas mensagens de chat (limite contra spam) */
+  chatTimes: number[];
 }
+
+const CHAT_LIMIT = 5;
+const CHAT_WINDOW_MS = 5000;
 
 export class Host {
   private readonly signaling: HostSignaling;
@@ -128,6 +135,7 @@ export class Host {
       token: rejoining ? link.token : null,
       lastBytes: null,
       lastTimestamp: null,
+      chatTimes: [],
     };
     this.entries.set(link.id, entry);
 
@@ -136,6 +144,8 @@ export class Host {
         if (msg.type === 'stats') {
           entry.view.stats = msg;
           this.emit();
+        } else if (msg.type === 'chat' && entry.pc) {
+          this.handleChat(entry, msg.text);
         }
       },
       onConnected: (pc) => {
@@ -243,6 +253,26 @@ export class Host {
     } catch (err) {
       console.warn(LOG, 'replaceTrack falhou', err);
     }
+  }
+
+  /** Mensagem do host para todos. */
+  sendChat(hostName: string, text: string): void {
+    const msg: Message = { type: 'chat', text, from: hostName, fromId: HOST_CAM_ID };
+    for (const e of this.connectedEntries()) e.link.send(msg);
+  }
+
+  /** Mensagem de um espectador: repassa aos outros com o nome que o host conhece. */
+  private handleChat(entry: Entry, text: string): void {
+    const now = Date.now();
+    entry.chatTimes = entry.chatTimes.filter((t) => now - t < CHAT_WINDOW_MS);
+    if (entry.chatTimes.length >= CHAT_LIMIT) {
+      console.warn(LOG, 'chat ignorado (muitas mensagens)', entry.view.name);
+      return;
+    }
+    entry.chatTimes.push(now);
+    const msg: Message = { type: 'chat', text, from: entry.view.name, fromId: entry.view.id };
+    for (const e of this.connectedEntries()) if (e !== entry) e.link.send(msg);
+    this.events.onChat(entry.view.name, text);
   }
 
   /** Liga (stream) ou desliga (null) a webcam do host para todos os espectadores. */

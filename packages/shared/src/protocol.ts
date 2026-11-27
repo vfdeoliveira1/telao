@@ -45,10 +45,17 @@ export interface RejectMessage {
   reason: string;
 }
 
-/** Fase 4. */
+/**
+ * Chat. Espectador → host: só `text`. Host → espectadores: com `from`/`fromId`, preenchidos
+ * pelo host com o nome que ELE registrou (ninguém se passa por outra pessoa).
+ */
 export interface ChatMessage {
   type: 'chat';
   text: string;
+  /** nome de quem mandou (só host → espectador) */
+  from?: string;
+  /** peer id de quem mandou, ou 'host' (só host → espectador) */
+  fromId?: string;
 }
 
 export type Message =
@@ -61,7 +68,7 @@ export type Message =
   | ChatMessage;
 
 export const MAX_NAME_LENGTH = 40;
-const MAX_TEXT_LENGTH = 500;
+export const MAX_CHAT_LENGTH = 500;
 
 /** Limpa texto vindo do outro lado (caracteres de controle, espaços, tamanho). `null` se não for string. */
 export function cleanText(value: unknown, max: number): string | null {
@@ -110,8 +117,13 @@ export function parseMessage(data: unknown): Message | null {
     case 'reject':
       return { type: 'reject', reason: cleanText(d.reason, 200) ?? '' };
     case 'chat': {
-      const text = cleanText(d.text, MAX_TEXT_LENGTH);
-      return text ? { type: 'chat', text } : null;
+      const text = cleanText(d.text, MAX_CHAT_LENGTH);
+      if (!text) return null;
+      const msg: ChatMessage = { type: 'chat', text };
+      const from = cleanText(d.from, MAX_NAME_LENGTH);
+      if (from) msg.from = from;
+      if (typeof d.fromId === 'string' && /^[\w-]{1,64}$/.test(d.fromId)) msg.fromId = d.fromId;
+      return msg;
     }
     default:
       return null;

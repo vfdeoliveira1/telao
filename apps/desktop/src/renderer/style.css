@@ -302,20 +302,42 @@ button.active {
   color: var(--accent);
 }
 
+.chat-box {
+  flex: 0 0 170px;
+  min-height: 0;
+  padding: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
 /* ---------- Janela flutuante de câmeras ---------- */
 
 .float-body {
   margin: 0;
   height: 100vh;
   background: var(--bg);
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .float-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  align-content: start;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
   gap: 6px;
   padding: 6px;
+}
+
+.float-chat {
+  flex: 0 0 38%;
+  min-height: 110px;
+  padding: 6px;
+  border-top: 1px solid var(--border);
 }
 
 .float-empty {
