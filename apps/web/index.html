@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="color-scheme" content="dark" />
+    <title>Telão</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect x='2' y='5' width='28' height='18' rx='3' fill='%23e8b04a'/><rect x='12' y='25' width='8' height='3' rx='1' fill='%23e8b04a'/></svg>"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <section id="join" class="join">
+      <div class="card">
+        <h1>Telão</h1>
+        <p id="join-info" class="muted">Você foi convidado para assistir uma transmissão.</p>
+        <form id="code-form" hidden>
+          <label for="code">Link ou código da sala</label>
+          <input id="code" name="code" autocomplete="off" spellcheck="false" placeholder="https://…/telao/#s=xxxxxxxxxx" required />
+          <p id="code-error" class="error-text" hidden>Isso não parece um link do Telão.</p>
+          <button type="submit" class="primary">Continuar</button>
+        </form>
+        <form id="join-form">
+          <label for="name">Seu nome</label>
+          <input id="name" name="name" maxlength="40" autocomplete="nickname" placeholder="Como o host vai te ver" required />
+          <button type="submit" class="primary">Assistir</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="stage" class="stage" hidden>
+      <video id="video" playsinline autoplay></video>
+
+      <div id="overlay" class="overlay">
+        <div class="overlay-box">
+          <div id="spinner" class="spinner"></div>
+          <p id="overlay-text">Conectando…</p>
+          <button id="overlay-action" class="primary" hidden>Tentar de novo</button>
+        </div>
+      </div>
+
+      <button id="unmute" class="unmute" hidden>🔇 Clique para ativar o som</button>
+
+      <div id="controls" class="controls">
+        <span id="title" class="title"></span>
+        <div class="spacer"></div>
+        <button id="mute" class="icon" title="Silenciar (M)">🔊</button>
+        <input id="volume" type="range" min="0" max="1" step="0.01" value="1" aria-label="Volume" />
+        <button id="stats-toggle" class="icon" title="Estatísticas (S)">📊</button>
+        <button id="fullscreen" class="icon" title="Tela cheia (F)">⛶</button>
+      </div>
+
+      <pre id="stats" class="stats" hidden></pre>
+    </section>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

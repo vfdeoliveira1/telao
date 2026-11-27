@@ -1,0 +1,20 @@
+{
+  "name": "telao-audio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Captura o áudio de um único processo no Windows (Process Loopback API)",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "gypfile": false,
+  "scripts": {
+    "build": "node-gyp rebuild",
+    "build:electron": "node scripts/build-electron.mjs",
+    "test": "node test/smoke.js"
+  },
+  "dependencies": {
+    "node-addon-api": "^8.2.2"
+  },
+  "devDependencies": {
+    "node-gyp": "^10.2.0"
+  }
+}

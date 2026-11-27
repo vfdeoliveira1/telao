@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com ws://localhost:*"
+    />
+    <title>Telão</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <h1>Telão</h1>
+      <span id="signal" class="pill">Offline</span>
+    </header>
+
+    <main class="layout">
+      <section id="pick" class="panel">
+        <div class="panel-head">
+          <h2>Escolha a janela</h2>
+          <button id="refresh">Atualizar lista</button>
+        </div>
+        <div id="sources" class="source-grid">
+          <p class="muted">Carregando…</p>
+        </div>
+      </section>
+
+      <section id="live" class="panel" hidden>
+        <div class="panel-head">
+          <h2>Transmitindo: <span id="live-title"></span></h2>
+          <button id="stop" class="danger">Parar transmissão</button>
+        </div>
+        <video id="preview" muted playsinline autoplay></video>
+        <p class="muted small">Prévia local (sem som). O que você vê aqui é o que seus amigos recebem.</p>
+      </section>
+
+      <aside class="panel side">
+        <h2>Sala</h2>
+        <div class="link-box">
+          <input id="link" readonly spellcheck="false" />
+          <button id="copy">Copiar link</button>
+        </div>
+        <p class="muted small">Cole o link no Discord. O link só funciona enquanto você estiver transmitindo.</p>
+        <button id="new-code" class="ghost small-btn">Gerar novo código</button>
+
+        <h2>Áudio</h2>
+        <div class="audio-row">
+          <select id="audio-source" aria-label="Fonte de áudio"></select>
+          <button id="audio-refresh" class="icon-btn" title="Atualizar lista de programas">↻</button>
+        </div>
+        <div class="meter" title="Nível do áudio transmitido"><div id="meter-fill" class="meter-fill"></div></div>
+        <p id="audio-hint" class="muted small"></p>
+        <div id="audio-warning" class="warning" hidden>
+          <strong>Atenção:</strong> com "som do Windows inteiro" a voz do Discord também vai para a transmissão.
+          Para evitar, no Discord vá em <em>Configurações → Voz e vídeo → Dispositivo de saída</em> e escolha um
+          dispositivo diferente do padrão do Windows (ex: o fone).
+        </div>
+
+        <button id="start" class="primary big" disabled>Iniciar transmissão</button>
+
+        <h2>Espectadores</h2>
+        <ul id="viewers" class="viewers"></ul>
+      </aside>
+    </main>
+
+    <div id="toast" class="toast" hidden></div>
+
+    <script type="module" src="./ui.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "name": "telao",
+  "private": true,
+  "description": "Compartilhamento de tela P2P para assistir filmes junto com amigos",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "native/*"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev -w @telao/web",
+    "dev:desktop": "npm run dev -w @telao/desktop",
+    "build:native": "npm run build:electron -w telao-audio",
+    "build:web": "npm run build -w @telao/web",
+    "dist:desktop": "npm run dist -w @telao/desktop",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true,
+    "esbuild@0.21.5": true
+  }
+}
