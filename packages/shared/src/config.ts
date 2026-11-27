@@ -32,7 +32,7 @@ export const ICE_SERVERS: RTCIceServer[] = [
 
 /** Bitrate de vídeo (bps). */
 export const VIDEO_BITRATE = {
-  /** Com 1 espectador. */
+  /** Com 1 espectador (1080p60; os outros presets usam menos). */
   single: 8_000_000,
   /** Orçamento total dividido entre N espectadores. */
   total: 12_000_000,
@@ -40,12 +40,61 @@ export const VIDEO_BITRATE = {
   min: 2_500_000,
 } as const;
 
+/** Bitrate inicial sugerido ao encoder (kbps), para a imagem não começar borrada. */
+export const VIDEO_START_BITRATE_KBPS = 3000;
+
 /** Bitrate do Opus estéreo (bps). */
 export const AUDIO_BITRATE = 128_000;
 
-export function videoBitrateFor(viewerCount: number): number {
-  if (viewerCount <= 1) return VIDEO_BITRATE.single;
-  return Math.max(VIDEO_BITRATE.min, Math.floor(VIDEO_BITRATE.total / viewerCount));
+/**
+ * Bitrate de vídeo por espectador.
+ * `budget` é o máximo com 1 espectador (depende do preset de qualidade).
+ */
+export function videoBitrateFor(viewerCount: number, budget: number = VIDEO_BITRATE.single): number {
+  if (viewerCount <= 1) return budget;
+  return Math.max(VIDEO_BITRATE.min, Math.min(budget, Math.floor(VIDEO_BITRATE.total / viewerCount)));
+}
+
+// ---------- Qualidade e codec ----------
+
+export interface QualityPreset {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+  frameRate: number;
+  /** bps com 1 espectador */
+  bitrate: number;
+}
+
+export const QUALITY_PRESETS: readonly QualityPreset[] = [
+  { id: '1080p60', label: '1080p · 60 fps', width: 1920, height: 1080, frameRate: 60, bitrate: 8_000_000 },
+  { id: '1080p30', label: '1080p · 30 fps', width: 1920, height: 1080, frameRate: 30, bitrate: 6_000_000 },
+  { id: '720p60', label: '720p · 60 fps', width: 1280, height: 720, frameRate: 60, bitrate: 5_000_000 },
+  { id: '720p30', label: '720p · 30 fps', width: 1280, height: 720, frameRate: 30, bitrate: 3_500_000 },
+];
+
+export const DEFAULT_QUALITY_ID = '1080p60';
+
+export function qualityById(id: string | null | undefined): QualityPreset {
+  return QUALITY_PRESETS.find((q) => q.id === id) ?? QUALITY_PRESETS[0]!;
+}
+
+export type VideoCodec = 'H264' | 'VP9' | 'VP8';
+
+// VP9 é o padrão: nos testes o encoder H.264 do Electron estourava o bitrate pedido e o
+// controle de congestionamento derrubava a resolução (960×540 a 8 Mbps), enquanto o VP9
+// mandava 1080p60 cheio. Se o espectador não suportar VP9, a negociação cai para o próximo.
+export const VIDEO_CODECS: readonly { id: VideoCodec; label: string }[] = [
+  { id: 'VP9', label: 'VP9 (recomendado)' },
+  { id: 'H264', label: 'H.264' },
+  { id: 'VP8', label: 'VP8' },
+];
+
+export const DEFAULT_CODEC: VideoCodec = 'VP9';
+
+export function isVideoCodec(value: unknown): value is VideoCodec {
+  return value === 'H264' || value === 'VP9' || value === 'VP8';
 }
 
 // ---------- Código da sala ----------
@@ -54,12 +103,23 @@ const ROOM_ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'; // base32 (32 símbolo
 export const ROOM_CODE_LENGTH = 10;
 const ROOM_CODE_RE = new RegExp(`^[a-z2-7]{${ROOM_CODE_LENGTH}}$`);
 
-/** Gera um código de sala aleatório (10 caracteres base32 = 50 bits). */
-export function generateRoomCode(): string {
-  const bytes = new Uint8Array(ROOM_CODE_LENGTH);
+function randomBase32(length: number): string {
+  const bytes = new Uint8Array(length);
   crypto.getRandomValues(bytes);
   // 256 é múltiplo de 32, então `& 31` não introduz viés.
   return Array.from(bytes, (b) => ROOM_ALPHABET[b & 31]).join('');
+}
+
+/** Gera um código de sala aleatório (10 caracteres base32 = 50 bits). */
+export function generateRoomCode(): string {
+  return randomBase32(ROOM_CODE_LENGTH);
+}
+
+export const REJOIN_TOKEN_LENGTH = 26; // 130 bits
+
+/** Ficha que o host entrega ao aceitar um espectador; com ela o espectador reconecta sem nova aprovação. */
+export function generateRejoinToken(): string {
+  return randomBase32(REJOIN_TOKEN_LENGTH);
 }
 
 export function isValidRoomCode(code: string): boolean {

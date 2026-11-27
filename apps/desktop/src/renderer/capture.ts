@@ -6,6 +6,7 @@
 //   - system:  loopback do Windows inteiro (fallback da Fase 1)
 //   - none:    silêncio
 
+import type { QualityPreset } from '@telao/shared';
 import { AUDIO_PORT_MESSAGE } from '../preload/api';
 import workletUrl from './pcm-worklet.ts?worker&url';
 
@@ -15,13 +16,13 @@ const PORT_TIMEOUT_MS = 3000;
 
 export type AudioSource = { kind: 'process'; pid: number; name: string } | { kind: 'system' } | { kind: 'none' };
 
-export interface CaptureOptions {
-  width: number;
-  height: number;
-  frameRate: number;
+function videoConstraints(q: QualityPreset): MediaTrackConstraints {
+  return {
+    width: { max: q.width },
+    height: { max: q.height },
+    frameRate: { ideal: q.frameRate, max: q.frameRate },
+  };
 }
-
-export const DEFAULT_CAPTURE: CaptureOptions = { width: 1920, height: 1080, frameRate: 60 };
 
 const RAW_AUDIO: MediaTrackConstraints = {
   echoCancellation: false,
@@ -172,7 +173,7 @@ export class Capture {
   static async start(
     sourceId: string,
     audio: AudioSource,
-    opts: CaptureOptions = DEFAULT_CAPTURE,
+    quality: QualityPreset,
   ): Promise<{ capture: Capture; audioError: string | null }> {
     await window.telao.selectSource(sourceId);
     const mixer = await AudioMixer.create();
@@ -180,11 +181,7 @@ export class Capture {
     let display: MediaStream;
     try {
       display = await navigator.mediaDevices.getDisplayMedia({
-        video: {
-          width: { max: opts.width },
-          height: { max: opts.height },
-          frameRate: { ideal: opts.frameRate, max: opts.frameRate },
-        },
+        video: videoConstraints(quality),
         audio: audio.kind === 'system' ? RAW_AUDIO : false,
       });
     } catch (err) {
@@ -231,6 +228,12 @@ export class Capture {
 
   level(): number {
     return this.mixer.level();
+  }
+
+  /** Troca resolução/fps da captura ao vivo. */
+  async setQuality(quality: QualityPreset): Promise<void> {
+    await this.video.applyConstraints(videoConstraints(quality));
+    console.info(LOG, 'qualidade', quality.id, this.video.getSettings());
   }
 
   /** Troca a fonte de áudio. Em caso de erro fica sem áudio (`none`) e lança. */

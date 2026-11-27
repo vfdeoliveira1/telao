@@ -105,7 +105,10 @@ telao/
 ### DataChannel (`protocol.ts`)
 
 Mensagens JSON com campo `type`:
-- `hello { name }`: espectador se apresenta.
+- `hello { name, token }`: espectador se apresenta. `token` é a ficha de um `welcome` anterior (ou null).
+- `welcome { token }`: host aceitou. Com a ficha, o espectador reconecta sozinho sem nova aprovação (fica na sessionStorage da aba). `kick` invalida a ficha.
+- `reject { reason }`: pedido recusado ou sala cheia.
+- `bye { reason }`: host encerrou de propósito (parou ou desconectou). O espectador não tenta reconectar; queda sem `bye` = reconexão automática.
 - `status { paused, sourceTitle }`: host avisa mudanças.
 - `stats { rtt, fps, bitrate }`: espectador manda a cada 2 s, e o host mostra no painel.
 - `chat { text }`: opcional, Fase 4.

@@ -7,15 +7,17 @@
 
 import { Peer } from 'peerjs';
 import type { DataConnection, MediaConnection, PeerOptions } from 'peerjs';
-import { ICE_SERVERS, MAX_VIEWERS, PEER_ID_PREFIX } from './config';
+import { ICE_SERVERS, MAX_VIEWERS, PEER_ID_PREFIX, type VideoCodec } from './config';
 import { parseMessage, type Message } from './protocol';
-import { tuneSdp } from './sdp';
+import { tuneAnswerSdp, tuneOfferSdp } from './sdp';
 
 const LOG = '[peer]';
 const HELLO_TIMEOUT_MS = 20_000;
 const SERVER_TIMEOUT_MS = 15_000;
 const P2P_TIMEOUT_MS = 20_000;
 const MAX_RETRY_DELAY_MS = 15_000;
+/** Tempo para a última mensagem (bye/reject) sair antes de fechar o canal. */
+const FLUSH_MS = 400;
 
 // ---------- Interfaces públicas ----------
 
@@ -28,15 +30,22 @@ export interface ViewerLinkHandlers {
   onClose?(): void;
 }
 
+export interface AcceptOptions {
+  codec: VideoCodec;
+}
+
 /** Um espectador do ponto de vista do host. */
 export interface ViewerLink {
   readonly id: string;
   readonly name: string;
+  /** Ficha que o espectador mandou no hello (reconexão), ou null. */
+  readonly token: string | null;
   setHandlers(handlers: ViewerLinkHandlers): void;
-  accept(stream: MediaStream): void;
+  accept(stream: MediaStream, options: AcceptOptions): void;
   reject(reason: string): void;
   send(msg: Message): void;
-  close(): void;
+  /** Fecha. Com `byeReason`, avisa o espectador para não tentar reconectar. */
+  close(byeReason?: string): void;
 }
 
 export interface HostHandlers {
@@ -51,15 +60,25 @@ export interface HostHandlers {
 
 export interface HostSignaling {
   readonly code: string;
-  destroy(): void;
+  /** Encerra tudo. Com `byeReason`, avisa os espectadores (eles não tentam reconectar). */
+  destroy(byeReason?: string): void;
 }
 
-export type ViewerState = 'connecting' | 'waiting' | 'watching' | 'rejected' | 'ended' | 'error';
+/**
+ * - `lost`: a conexão caiu sem aviso (dá para tentar reconectar)
+ * - `ended`: o host encerrou de propósito (`bye`)
+ */
+export type ViewerState = 'connecting' | 'waiting' | 'watching' | 'rejected' | 'lost' | 'ended' | 'error';
 
 export interface ViewerHandlers {
   onState(state: ViewerState, detail?: string): void;
   onStream(stream: MediaStream, pc: RTCPeerConnection): void;
   onMessage(msg: Message): void;
+}
+
+export interface ViewerOptions {
+  /** Ficha de um `welcome` anterior, para reconectar sem nova aprovação. */
+  token?: string | null;
 }
 
 export interface ViewerSignaling {
@@ -71,8 +90,13 @@ export function createHost(code: string, handlers: HostHandlers): HostSignaling 
   return new PeerJsHost(code, handlers);
 }
 
-export function createViewer(code: string, name: string, handlers: ViewerHandlers): ViewerSignaling {
-  return new PeerJsViewer(code, name, handlers);
+export function createViewer(
+  code: string,
+  name: string,
+  handlers: ViewerHandlers,
+  options: ViewerOptions = {},
+): ViewerSignaling {
+  return new PeerJsViewer(code, name, handlers, options);
 }
 
 // ---------- Implementação PeerJS ----------
@@ -97,6 +121,7 @@ class PeerJsViewerLink implements ViewerLink {
     private readonly peer: Peer,
     private readonly conn: DataConnection,
     readonly name: string,
+    readonly token: string | null,
     private readonly onClosed: (link: PeerJsViewerLink) => void,
   ) {
     conn.on('data', (data) => {
@@ -118,10 +143,12 @@ class PeerJsViewerLink implements ViewerLink {
     this.handlers = handlers;
   }
 
-  accept(stream: MediaStream): void {
+  accept(stream: MediaStream, options: AcceptOptions): void {
     if (this.closed || this.call) return;
-    console.info(LOG, 'chamando espectador', this.id);
-    const call = this.peer.call(this.conn.peer, stream, { sdpTransform: tuneSdp });
+    console.info(LOG, 'chamando espectador', this.id, 'codec', options.codec);
+    const call = this.peer.call(this.conn.peer, stream, {
+      sdpTransform: (sdp: string) => tuneOfferSdp(sdp, options.codec),
+    });
     this.call = call;
     let connected = false;
     call.on('iceStateChanged', (state) => {
@@ -140,21 +167,32 @@ class PeerJsViewerLink implements ViewerLink {
 
   reject(reason: string): void {
     this.send({ type: 'reject', reason });
-    // dá tempo da mensagem chegar antes de fechar
-    setTimeout(() => this.close(), 500);
+    setTimeout(() => this.close(), FLUSH_MS);
   }
 
   send(msg: Message): void {
     if (!this.closed && this.conn.open) void this.conn.send(msg);
   }
 
-  close(): void {
+  close(byeReason?: string): void {
     if (this.closed) return;
+    if (byeReason !== undefined && this.conn.open) {
+      this.send({ type: 'bye', reason: byeReason });
+      this.closed = true;
+      this.handlers.onClose?.();
+      this.onClosed(this);
+      setTimeout(() => this.teardown(), FLUSH_MS);
+      return;
+    }
     this.closed = true;
-    this.call?.close();
-    this.conn.close();
+    this.teardown();
     this.handlers.onClose?.();
     this.onClosed(this);
+  }
+
+  private teardown(): void {
+    this.call?.close();
+    this.conn.close();
   }
 }
 
@@ -224,7 +262,7 @@ class PeerJsHost implements HostSignaling {
     if (this.links.size >= MAX_VIEWERS) {
       conn.on('open', () => {
         void conn.send({ type: 'reject', reason: 'A sala está cheia.' } satisfies Message);
-        setTimeout(() => conn.close(), 500);
+        setTimeout(() => conn.close(), FLUSH_MS);
       });
       return;
     }
@@ -243,18 +281,21 @@ class PeerJsHost implements HostSignaling {
         conn.close();
         return;
       }
-      const link = new PeerJsViewerLink(this.peer, conn, msg.name, (l) => this.links.delete(l));
+      const link = new PeerJsViewerLink(this.peer, conn, msg.name, msg.token, (l) => this.links.delete(l));
       this.links.add(link);
       this.handlers.onRequest(link);
     });
   }
 
-  destroy(): void {
+  destroy(byeReason?: string): void {
     if (this.destroyed) return;
     this.destroyed = true;
     clearTimeout(this.retryTimer);
-    for (const link of [...this.links]) link.close();
-    this.peer.destroy();
+    for (const link of [...this.links]) link.close(byeReason);
+    const peer = this.peer;
+    // dá tempo do bye sair antes de derrubar as conexões
+    if (byeReason !== undefined) setTimeout(() => peer.destroy(), FLUSH_MS);
+    else peer.destroy();
     this.handlers.onState('closed');
   }
 }
@@ -271,6 +312,7 @@ class PeerJsViewer implements ViewerSignaling {
     code: string,
     private readonly name: string,
     private readonly handlers: ViewerHandlers,
+    private readonly options: ViewerOptions,
   ) {
     this.hostId = PEER_ID_PREFIX + code;
     this.peer = new Peer(peerOptions());
@@ -315,13 +357,11 @@ class PeerJsViewer implements ViewerSignaling {
     this.conn = conn;
     conn.on('iceStateChanged', (state) => {
       console.info(LOG, 'ICE dados', state);
-      if (state === 'failed') {
-        this.finish('error', 'A conexão direta com quem está transmitindo falhou (firewall, VPN ou CGNAT).');
-      }
+      if (state === 'failed') this.finish('lost', 'A conexão com quem está transmitindo caiu.');
     });
     conn.on('open', () => {
       clearTimeout(this.timeout);
-      conn.send({ type: 'hello', name: this.name } satisfies Message);
+      conn.send({ type: 'hello', name: this.name, token: this.options.token ?? null } satisfies Message);
       this.handlers.onState('waiting');
     });
     conn.on('data', (data) => {
@@ -329,11 +369,13 @@ class PeerJsViewer implements ViewerSignaling {
       if (!msg) return;
       if (msg.type === 'reject') {
         this.finish('rejected', msg.reason || 'O host recusou o pedido.');
-        return;
+      } else if (msg.type === 'bye') {
+        this.finish('ended', msg.reason || 'A transmissão terminou.');
+      } else {
+        this.handlers.onMessage(msg);
       }
-      this.handlers.onMessage(msg);
     });
-    conn.on('close', () => this.finish('ended', 'A transmissão terminou.'));
+    conn.on('close', () => this.finish('lost', 'A conexão com quem está transmitindo caiu.'));
     conn.on('error', (err) => console.warn(LOG, 'erro no DataChannel', err));
   }
 
@@ -344,14 +386,14 @@ class PeerJsViewer implements ViewerSignaling {
     }
     this.call?.close();
     this.call = call;
-    call.answer(undefined, { sdpTransform: tuneSdp });
+    call.answer(undefined, { sdpTransform: tuneAnswerSdp });
     // o PeerJS emite 'stream' uma vez por track; o mesmo MediaStream
     call.on('stream', (stream) => {
       this.handlers.onStream(stream, call.peerConnection);
       this.handlers.onState('watching');
     });
     call.on('close', () => {
-      if (this.call === call) this.finish('ended', 'A transmissão terminou.');
+      if (this.call === call) this.finish('lost', 'A conexão com quem está transmitindo caiu.');
     });
     call.on('error', (err) => console.warn(LOG, 'erro na chamada', err));
   }

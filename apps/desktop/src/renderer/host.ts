@@ -3,22 +3,48 @@
 import {
   AUDIO_BITRATE,
   createHost,
+  generateRejoinToken,
   videoBitrateFor,
   type HostSignaling,
+  type QualityPreset,
   type SignalingState,
   type StatsMessage,
+  type VideoCodec,
   type ViewerLink,
 } from '@telao/shared';
 
 const LOG = '[host]';
+const STATS_INTERVAL_MS = 2000;
 
 export type ViewerStatus = 'pending' | 'connecting' | 'connected';
+
+/** O que o encoder do host está mandando para um espectador. */
+export interface SendStats {
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  /** bps */
+  bitrate: number | null;
+  codec: string | null;
+  /** ex: "ExternalEncoder", "OpenH264", "libvpx" */
+  encoder: string | null;
+  /** none | cpu | bandwidth | other */
+  limitation: string | null;
+}
 
 export interface ViewerView {
   id: string;
   name: string;
   status: ViewerStatus;
+  /** estatísticas que o espectador reporta */
   stats: StatsMessage | null;
+  /** estatísticas do lado do host */
+  send: SendStats | null;
+}
+
+export interface HostSettings {
+  codec: VideoCodec;
+  quality: QualityPreset;
 }
 
 export interface HostEvents {
@@ -26,6 +52,8 @@ export interface HostEvents {
   onViewersChanged(viewers: ViewerView[]): void;
   /** Alguém novo pediu para assistir. */
   onRequest(name: string): void;
+  /** Alguém voltou com a ficha e foi aceito automaticamente. */
+  onRejoin(name: string): void;
   /** Alguém começou a conectar (ainda sem nome). */
   onIncoming(): void;
   /** Uma conexão começou mas não completou. */
@@ -36,16 +64,23 @@ interface Entry {
   link: ViewerLink;
   view: ViewerView;
   pc: RTCPeerConnection | null;
+  token: string | null;
+  lastBytes: number | null;
+  lastTimestamp: number | null;
 }
 
 export class Host {
   private readonly signaling: HostSignaling;
   private readonly entries = new Map<string, Entry>();
+  /** fichas entregues nesta transmissão → nome */
+  private readonly tokens = new Map<string, string>();
+  private readonly statsTimer: ReturnType<typeof setInterval>;
 
   constructor(
     code: string,
     private readonly stream: MediaStream,
     private readonly sourceTitle: string,
+    private settings: HostSettings,
     private readonly events: HostEvents,
   ) {
     this.signaling = createHost(code, {
@@ -54,16 +89,28 @@ export class Host {
       onIncoming: () => events.onIncoming(),
       onIncomingFailed: () => events.onIncomingFailed(),
     });
+    this.statsTimer = setInterval(() => void this.collectStats(), STATS_INTERVAL_MS);
   }
 
   private handleRequest(link: ViewerLink): void {
-    console.info(LOG, 'pedido de', link.name, link.id);
+    const rejoining = link.token !== null && this.tokens.has(link.token);
+    console.info(LOG, rejoining ? 'reconexão de' : 'pedido de', link.name, link.id);
     this.entries.get(link.id)?.link.close();
+
+    if (rejoining) {
+      // a conexão antiga pode ainda não ter caído do nosso lado
+      for (const e of [...this.entries.values()]) {
+        if (e.token === link.token) e.link.close();
+      }
+    }
 
     const entry: Entry = {
       link,
-      view: { id: link.id, name: link.name, status: 'pending', stats: null },
+      view: { id: link.id, name: link.name, status: 'pending', stats: null, send: null },
       pc: null,
+      token: rejoining ? link.token : null,
+      lastBytes: null,
+      lastTimestamp: null,
     };
     this.entries.set(link.id, entry);
 
@@ -79,26 +126,36 @@ export class Host {
         entry.pc = pc;
         entry.view.status = 'connected';
         link.send({ type: 'status', paused: false, sourceTitle: this.sourceTitle });
-        void this.applyBitrates();
+        void this.applyEncoding();
         this.emit();
       },
       onClose: () => {
         console.info(LOG, 'saiu', link.name);
         if (this.entries.get(link.id) === entry) this.entries.delete(link.id);
-        void this.applyBitrates();
+        void this.applyEncoding();
         this.emit();
       },
     });
 
-    this.events.onRequest(link.name);
-    this.emit();
+    if (rejoining) {
+      this.events.onRejoin(link.name);
+      this.accept(link.id);
+    } else {
+      this.events.onRequest(link.name);
+      this.emit();
+    }
   }
 
   accept(id: string): void {
     const entry = this.entries.get(id);
     if (!entry || entry.view.status !== 'pending') return;
+    if (!entry.token) {
+      entry.token = generateRejoinToken();
+      this.tokens.set(entry.token, entry.link.name);
+    }
+    entry.link.send({ type: 'welcome', token: entry.token });
     entry.view.status = 'connecting';
-    entry.link.accept(this.stream);
+    entry.link.accept(this.stream, { codec: this.settings.codec });
     this.emit();
   }
 
@@ -106,20 +163,32 @@ export class Host {
     this.entries.get(id)?.link.reject('Quem está transmitindo recusou o pedido.');
   }
 
+  /** Desconecta e invalida a ficha (não volta sozinho). */
   kick(id: string): void {
-    this.entries.get(id)?.link.close();
+    const entry = this.entries.get(id);
+    if (!entry) return;
+    if (entry.token) this.tokens.delete(entry.token);
+    entry.link.close('Você foi desconectado por quem está transmitindo.');
+  }
+
+  /** Codec vale para quem entrar depois; qualidade é aplicada na hora. */
+  updateSettings(settings: HostSettings): void {
+    this.settings = settings;
+    void this.applyEncoding();
   }
 
   stop(): void {
-    this.signaling.destroy();
+    clearInterval(this.statsTimer);
+    this.signaling.destroy('A transmissão terminou.');
     this.entries.clear();
+    this.tokens.clear();
     this.emit();
   }
 
-  /** Divide o upload entre os espectadores conectados. */
-  private async applyBitrates(): Promise<void> {
+  /** Bitrate dividido entre os espectadores + fps máximo do preset. */
+  private async applyEncoding(): Promise<void> {
     const connected = [...this.entries.values()].filter((e) => e.pc);
-    const videoBitrate = videoBitrateFor(connected.length);
+    const videoBitrate = videoBitrateFor(connected.length, this.settings.quality.bitrate);
     for (const { pc, view } of connected) {
       for (const sender of pc!.getSenders()) {
         const kind = sender.track?.kind;
@@ -129,7 +198,7 @@ export class Host {
         const enc = params.encodings[0]!;
         if (kind === 'video') {
           enc.maxBitrate = videoBitrate;
-          enc.maxFramerate = 60;
+          enc.maxFramerate = this.settings.quality.frameRate;
           // filme precisa ficar fluido: cai a resolução antes do fps
           params.degradationPreference = 'maintain-framerate';
         } else {
@@ -142,7 +211,53 @@ export class Host {
         }
       }
     }
-    if (connected.length) console.info(LOG, `bitrate de vídeo por espectador: ${videoBitrate / 1e6} Mbps`);
+    if (connected.length) console.info(LOG, `vídeo por espectador: ${videoBitrate / 1e6} Mbps`);
+  }
+
+  private async collectStats(): Promise<void> {
+    let changed = false;
+    for (const entry of this.entries.values()) {
+      if (!entry.pc) continue;
+      try {
+        entry.view.send = await this.sendStats(entry);
+        changed = true;
+      } catch (err) {
+        console.warn(LOG, 'getStats falhou', entry.view.name, err);
+      }
+    }
+    if (changed) this.emit();
+  }
+
+  private async sendStats(entry: Entry): Promise<SendStats> {
+    const report = await entry.pc!.getStats();
+    const out: SendStats = {
+      width: null,
+      height: null,
+      fps: null,
+      bitrate: null,
+      codec: null,
+      encoder: null,
+      limitation: null,
+    };
+    report.forEach((s) => {
+      if (s.type !== 'outbound-rtp' || s.kind !== 'video') return;
+      out.width = s.frameWidth ?? null;
+      out.height = s.frameHeight ?? null;
+      out.fps = s.framesPerSecond ?? null;
+      out.encoder = s.encoderImplementation ?? null;
+      out.limitation = s.qualityLimitationReason ?? null;
+      if (s.codecId) {
+        const codec = report.get(s.codecId);
+        if (codec) out.codec = String(codec.mimeType).replace(/^video\//, '');
+      }
+      const bytes: number = s.bytesSent ?? 0;
+      if (entry.lastBytes !== null && entry.lastTimestamp !== null && s.timestamp > entry.lastTimestamp) {
+        out.bitrate = Math.round(((bytes - entry.lastBytes) * 8 * 1000) / (s.timestamp - entry.lastTimestamp));
+      }
+      entry.lastBytes = bytes;
+      entry.lastTimestamp = s.timestamp;
+    });
+    return out;
   }
 
   private emit(): void {

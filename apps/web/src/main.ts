@@ -77,51 +77,144 @@ const STATE_TEXT: Partial<Record<ViewerState, string>> = {
   waiting: 'Aguardando quem está transmitindo aceitar…',
 };
 
+// ---------- Reconexão automática ----------
+
+/** Tentativas depois de uma queda (~2 min no total). */
+const MAX_RECONNECT_ATTEMPTS = 10;
+const MAX_RECONNECT_DELAY_MS = 15_000;
+
+let reconnectAttempt = 0;
+let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Ficha do host fica na sessionStorage: sobrevive a um F5 na mesma aba, mas não vaza para outras abas. */
+function tokenKey(roomCode: string): string {
+  return `telao.token.${roomCode}`;
+}
+
+function loadToken(roomCode: string): string | null {
+  try {
+    return sessionStorage.getItem(tokenKey(roomCode));
+  } catch {
+    return null;
+  }
+}
+
+function saveToken(roomCode: string, token: string | null): void {
+  try {
+    if (token) sessionStorage.setItem(tokenKey(roomCode), token);
+    else sessionStorage.removeItem(tokenKey(roomCode));
+  } catch {
+    // sem storage: reconexão vai pedir aprovação de novo
+  }
+}
+
+function cancelReconnect(): void {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = undefined;
+  reconnectAttempt = 0;
+}
+
+function scheduleReconnect(roomCode: string, name: string, reason: string): void {
+  reconnectAttempt++;
+  if (reconnectAttempt > MAX_RECONNECT_ATTEMPTS) {
+    showFinal(roomCode, name, `${reason} Não foi possível reconectar.`);
+    return;
+  }
+  const delay = Math.min(1000 * 2 ** (reconnectAttempt - 1), MAX_RECONNECT_DELAY_MS);
+  console.info('[peer] reconectando em', delay, 'ms (tentativa', reconnectAttempt + ')');
+  player.setStatus(`${reason} Reconectando… (tentativa ${reconnectAttempt} de ${MAX_RECONNECT_ATTEMPTS})`, {
+    busy: true,
+    action: {
+      label: 'Parar',
+      onClick: () => {
+        cancelReconnect();
+        session?.close();
+        showFinal(roomCode, name, 'Reconexão cancelada.');
+      },
+    },
+  });
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => connect(roomCode, name), delay);
+}
+
+function showFinal(roomCode: string, name: string, text: string): void {
+  stopStats();
+  player.clearStream();
+  player.setStatus(text, {
+    action: {
+      label: 'Tentar de novo',
+      onClick: () => {
+        cancelReconnect();
+        connect(roomCode, name);
+      },
+    },
+  });
+}
+
 function connect(roomCode: string, name: string): void {
   stopStats();
   session?.close();
   session = null;
-  player.clearStream();
-  player.setStatus('Conectando…', { busy: true });
+  const retrying = reconnectAttempt > 0;
+  // numa reconexão o último quadro fica congelado embaixo do aviso
+  if (!retrying) {
+    player.clearStream();
+    player.setStatus('Conectando…', { busy: true });
+  }
 
-  const current = createViewer(roomCode, name, {
-    onState(state, detail) {
-      // o primeiro estado chega dentro do construtor, antes de `session` ser atribuído
-      if (session !== null && session !== current) return;
-      console.info('[peer] estado', state, detail ?? '');
-      switch (state) {
-        case 'connecting':
-        case 'waiting':
-          player.setStatus(detail ?? STATE_TEXT[state] ?? '', { busy: true });
-          break;
-        case 'watching':
-          player.setStatus(null);
-          break;
-        case 'rejected':
-        case 'ended':
-        case 'error':
-          stopStats();
-          player.clearStream();
-          player.setStatus(detail ?? 'Desconectado.', {
-            action: { label: 'Tentar de novo', onClick: () => connect(roomCode, name) },
-          });
-          break;
-      }
+  const current = createViewer(
+    roomCode,
+    name,
+    {
+      onState(state, detail) {
+        // o primeiro estado chega dentro do construtor, antes de `session` ser atribuído
+        if (session !== null && session !== current) return;
+        console.info('[peer] estado', state, detail ?? '');
+        switch (state) {
+          case 'connecting':
+          case 'waiting':
+            // durante a reconexão mantém o aviso de "Reconectando…"
+            if (reconnectAttempt === 0) player.setStatus(detail ?? STATE_TEXT[state] ?? '', { busy: true });
+            break;
+          case 'watching':
+            cancelReconnect();
+            player.setStatus(null);
+            break;
+          case 'lost':
+            stopStats();
+            scheduleReconnect(roomCode, name, detail ?? 'A conexão caiu.');
+            break;
+          case 'error':
+            // numa reconexão, erro (ex: host ainda voltando) conta como mais uma tentativa
+            if (reconnectAttempt > 0) scheduleReconnect(roomCode, name, 'A conexão caiu.');
+            else showFinal(roomCode, name, detail ?? 'Desconectado.');
+            break;
+          case 'rejected':
+          case 'ended':
+            cancelReconnect();
+            saveToken(roomCode, null);
+            showFinal(roomCode, name, detail ?? 'Desconectado.');
+            break;
+        }
+      },
+      onStream(stream, pc) {
+        if (session !== current) return;
+        player.setStream(stream);
+        startStats(pc);
+      },
+      onMessage(msg) {
+        if (session !== current) return;
+        if (msg.type === 'welcome') {
+          saveToken(roomCode, msg.token);
+        } else if (msg.type === 'status') {
+          player.setTitle(msg.sourceTitle);
+          if (msg.paused) player.setStatus('Transmissão pausada.');
+          else player.setStatus(null);
+        }
+      },
     },
-    onStream(stream, pc) {
-      if (session !== current) return;
-      player.setStream(stream);
-      startStats(pc);
-    },
-    onMessage(msg) {
-      if (session !== current) return;
-      if (msg.type === 'status') {
-        player.setTitle(msg.sourceTitle);
-        if (msg.paused) player.setStatus('Transmissão pausada.');
-        else player.setStatus(null);
-      }
-    },
-  });
+    { token: loadToken(roomCode) },
+  );
   session = current;
 }
 
@@ -162,4 +255,7 @@ document.addEventListener('keydown', (ev) => {
   }
 });
 
-window.addEventListener('pagehide', () => session?.close());
+window.addEventListener('pagehide', () => {
+  cancelReconnect();
+  session?.close();
+});

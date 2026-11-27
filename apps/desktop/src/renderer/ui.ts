@@ -1,9 +1,22 @@
 // UI do host: seletor de janela, fonte de áudio, código da sala, link e espectadores.
 
-import { generateRoomCode, roomLink, WEB_URL, type SignalingState } from '@telao/shared';
+import {
+  DEFAULT_CODEC,
+  DEFAULT_QUALITY_ID,
+  generateRoomCode,
+  isVideoCodec,
+  QUALITY_PRESETS,
+  qualityById,
+  roomLink,
+  VIDEO_CODECS,
+  WEB_URL,
+  type QualityPreset,
+  type SignalingState,
+  type VideoCodec,
+} from '@telao/shared';
 import type { AudioSupport, SourceInfo } from '../preload/api';
 import { Capture, cleanIpcError, describeAudio, type AudioSource } from './capture';
-import { Host, type ViewerView } from './host';
+import { Host, type HostSettings, type SendStats, type ViewerView } from './host';
 
 // Em dev o link aponta para o Vite do web (npm run dev:web). VITE_WEB_URL sobrescreve.
 const BASE_URL: string =
@@ -42,6 +55,9 @@ const audioSelect = byId<HTMLSelectElement>('audio-source');
 const audioHint = byId<HTMLElement>('audio-hint');
 const audioWarning = byId<HTMLElement>('audio-warning');
 const meterFill = byId<HTMLElement>('meter-fill');
+const qualitySelect = byId<HTMLSelectElement>('quality');
+const codecSelect = byId<HTMLSelectElement>('codec');
+const videoHint = byId<HTMLElement>('video-hint');
 const copyBtn = byId<HTMLButtonElement>('copy');
 
 let roomCode = generateRoomCode();
@@ -54,6 +70,77 @@ let audioSupport: AudioSupport = { available: false, error: null };
 /** value do <select> → fonte de áudio */
 let audioOptions = new Map<string, AudioSource>();
 let meterTimer: ReturnType<typeof setInterval> | undefined;
+
+// ---------- Preferências de vídeo (localStorage: só conveniência deste PC) ----------
+
+const QUALITY_KEY = 'telao.quality';
+const CODEC_KEY = 'telao.codec';
+
+function storageGet(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // sem storage: ignora
+  }
+}
+
+function currentQuality(): QualityPreset {
+  return qualityById(qualitySelect.value);
+}
+
+function currentCodec(): VideoCodec {
+  return isVideoCodec(codecSelect.value) ? codecSelect.value : DEFAULT_CODEC;
+}
+
+function currentSettings(): HostSettings {
+  return { codec: currentCodec(), quality: currentQuality() };
+}
+
+function initVideoSettings(): void {
+  qualitySelect.replaceChildren(
+    ...QUALITY_PRESETS.map((q) => el('option', { value: q.id, textContent: q.label })),
+  );
+  codecSelect.replaceChildren(...VIDEO_CODECS.map((c) => el('option', { value: c.id, textContent: c.label })));
+  qualitySelect.value = qualityById(storageGet(QUALITY_KEY) ?? DEFAULT_QUALITY_ID).id;
+  const savedCodec = storageGet(CODEC_KEY);
+  codecSelect.value = isVideoCodec(savedCodec) ? savedCodec : DEFAULT_CODEC;
+  renderVideoHint();
+}
+
+function renderVideoHint(): void {
+  const q = currentQuality();
+  const parts = [`Até ${(q.bitrate / 1e6).toFixed(1).replace('.', ',')} Mbps de upload por espectador.`];
+  if (host) parts.push('Trocar o codec vale para quem entrar depois.');
+  videoHint.textContent = parts.join(' ');
+}
+
+async function applyQuality(): Promise<void> {
+  storageSet(QUALITY_KEY, qualitySelect.value);
+  renderVideoHint();
+  if (!capture) return;
+  try {
+    await capture.setQuality(currentQuality());
+    host?.updateSettings(currentSettings());
+    toast(`Qualidade: ${currentQuality().label}`);
+  } catch (err) {
+    console.warn('[capture] applyConstraints falhou', err);
+    toast('Não foi possível trocar a qualidade da captura.', true);
+  }
+}
+
+function applyCodec(): void {
+  storageSet(CODEC_KEY, codecSelect.value);
+  host?.updateSettings(currentSettings());
+  renderVideoHint();
+}
 
 // ---------- Utilitários ----------
 
@@ -97,6 +184,7 @@ function renderControls(): void {
   newCodeBtn.disabled = live;
   copyBtn.disabled = !live;
   copyBtn.title = live ? '' : 'Inicie a transmissão primeiro';
+  renderVideoHint();
 }
 
 // ---------- Fontes de vídeo ----------
@@ -272,7 +360,7 @@ async function start(): Promise<void> {
   const source = selected;
   let result: Awaited<ReturnType<typeof Capture.start>>;
   try {
-    result = await Capture.start(source.id, selectedAudio());
+    result = await Capture.start(source.id, selectedAudio(), currentQuality());
   } catch (err) {
     console.error('[capture] captura falhou', err);
     toast('Não foi possível capturar essa janela. Ela ainda está aberta?', true);
@@ -298,7 +386,8 @@ async function start(): Promise<void> {
 
   preview.srcObject = capture.stream;
   liveTitle.textContent = source.name;
-  host = new Host(roomCode, capture.stream, source.name, {
+  host = new Host(roomCode, capture.stream, source.name, currentSettings(), {
+    onRejoin: (name) => toast(`${name} reconectou`),
     onSignaling: (state, detail) => {
       setSignal(state, detail);
       if (state === 'error') toast(`Erro na sinalização: ${detail ?? 'desconhecido'}`, true);
@@ -348,6 +437,29 @@ function formatStats(v: ViewerView): string {
   return parts.join(' · ');
 }
 
+const LIMITATION_TEXT: Record<string, string> = {
+  cpu: '⚠ limitado pela CPU',
+  bandwidth: '⚠ limitado pela banda',
+  other: '⚠ limitado',
+};
+
+/** Encoder de software conhecido; o resto (ExternalEncoder, MediaFoundation…) é hardware. */
+function encoderKind(name: string): string {
+  return /libvpx|openh264|libaom|svt/i.test(name) ? 'software' : 'hardware';
+}
+
+function formatSend(s: SendStats | null): string {
+  if (!s) return '';
+  const parts: string[] = [];
+  if (s.width && s.height) parts.push(`${s.width}×${s.height}`);
+  if (s.fps !== null) parts.push(`${Math.round(s.fps)} fps`);
+  if (s.bitrate !== null) parts.push(`${(s.bitrate / 1e6).toFixed(1)} Mbps`);
+  if (s.codec) parts.push(s.encoder ? `${s.codec} (${encoderKind(s.encoder)})` : s.codec);
+  const limit = s.limitation ? LIMITATION_TEXT[s.limitation] : undefined;
+  if (limit) parts.push(limit);
+  return parts.join(' · ');
+}
+
 function renderViewers(viewers: ViewerView[]): void {
   viewersList.replaceChildren();
   if (!viewers.length) {
@@ -367,7 +479,9 @@ function renderViewers(viewers: ViewerView[]): void {
       ]),
     ]);
     const stats = formatStats(v);
-    if (stats) item.append(el('div', { className: 'stats', textContent: stats }));
+    if (stats) item.append(el('div', { className: 'stats', textContent: `recebe: ${stats}` }));
+    const send = formatSend(v.send);
+    if (send) item.append(el('div', { className: 'stats', textContent: `envia: ${send}` }));
 
     const actions = el('div', { className: 'actions' });
     if (v.status === 'pending') {
@@ -390,6 +504,8 @@ function renderViewers(viewers: ViewerView[]): void {
 
 byId('refresh').addEventListener('click', () => void refreshSources());
 byId('audio-refresh').addEventListener('click', () => void refreshAudioOptions(false));
+qualitySelect.addEventListener('change', () => void applyQuality());
+codecSelect.addEventListener('change', applyCodec);
 audioSelect.addEventListener('change', () => void applyAudioChoice());
 startBtn.addEventListener('click', () => void start());
 stopBtn.addEventListener('click', stop);
@@ -416,6 +532,7 @@ window.addEventListener('beforeunload', () => {
 });
 
 async function init(): Promise<void> {
+  initVideoSettings();
   renderLink();
   renderViewers([]);
   renderControls();

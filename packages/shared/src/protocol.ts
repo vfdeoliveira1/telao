@@ -4,6 +4,20 @@
 export interface HelloMessage {
   type: 'hello';
   name: string;
+  /** Ficha recebida num `welcome` anterior: reconecta sem nova aprovação. */
+  token: string | null;
+}
+
+/** Host → espectador: aceito. Guarde a ficha para reconectar. */
+export interface WelcomeMessage {
+  type: 'welcome';
+  token: string;
+}
+
+/** Host → espectador: encerrou de propósito (parou a transmissão ou desconectou você). Não reconectar. */
+export interface ByeMessage {
+  type: 'bye';
+  reason: string;
 }
 
 /** Host → espectador: estado da transmissão. */
@@ -35,7 +49,14 @@ export interface ChatMessage {
   text: string;
 }
 
-export type Message = HelloMessage | StatusMessage | StatsMessage | RejectMessage | ChatMessage;
+export type Message =
+  | HelloMessage
+  | WelcomeMessage
+  | ByeMessage
+  | StatusMessage
+  | StatsMessage
+  | RejectMessage
+  | ChatMessage;
 
 export const MAX_NAME_LENGTH = 40;
 const MAX_TEXT_LENGTH = 500;
@@ -50,6 +71,12 @@ function finiteOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+const TOKEN_RE = /^[a-z2-7]{16,64}$/;
+
+function tokenOrNull(value: unknown): string | null {
+  return typeof value === 'string' && TOKEN_RE.test(value) ? value : null;
+}
+
 /** Valida dados vindos do outro lado. Retorna `null` se a mensagem for inválida. */
 export function parseMessage(data: unknown): Message | null {
   if (!data || typeof data !== 'object') return null;
@@ -57,8 +84,14 @@ export function parseMessage(data: unknown): Message | null {
   switch (d.type) {
     case 'hello': {
       const name = cleanText(d.name, MAX_NAME_LENGTH);
-      return name === null ? null : { type: 'hello', name: name || 'Anônimo' };
+      return name === null ? null : { type: 'hello', name: name || 'Anônimo', token: tokenOrNull(d.token) };
     }
+    case 'welcome': {
+      const token = tokenOrNull(d.token);
+      return token ? { type: 'welcome', token } : null;
+    }
+    case 'bye':
+      return { type: 'bye', reason: cleanText(d.reason, 200) ?? '' };
     case 'status': {
       const sourceTitle = cleanText(d.sourceTitle, 200);
       if (sourceTitle === null || typeof d.paused !== 'boolean') return null;
