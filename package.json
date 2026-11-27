@@ -12,7 +12,7 @@
     "dev:desktop": "npm run dev -w @telao/desktop",
     "build:native": "npm run build:electron -w telao-audio",
     "build:web": "npm run build -w @telao/web",
-    "dist:desktop": "npm run dist -w @telao/desktop",
+    "dist:desktop": "npm run build:native && npm run dist -w @telao/desktop",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {

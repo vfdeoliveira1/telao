@@ -4,13 +4,44 @@
 // O port é entregue ao renderer e repassado direto para o worklet, então os blocos
 // de 10 ms nem passam pela thread principal do renderer.
 
-import { MessageChannelMain, type MessagePortMain, type WebContents } from 'electron';
-import { basename } from 'node:path';
-import * as telaoAudio from 'telao-audio';
+import { app, MessageChannelMain, type MessagePortMain, type WebContents } from 'electron';
+import { createRequire } from 'node:module';
+import { basename, dirname, join } from 'node:path';
+import type * as TelaoAudio from 'telao-audio';
 import { IPC, type AudioProcessInfo, type AudioSupport, type ProcessRef } from '../preload/api';
 import { hwndFromSourceId } from './windows';
 
 const LOG = '[audio]';
+
+type Binding = Pick<typeof TelaoAudio, 'pidFromHwnd' | 'processName' | 'listAudioSessions' | 'start' | 'stop'>;
+
+/**
+ * Carrega o .node direto (sem o wrapper JS do pacote):
+ * - instalado: resources/native/telao_audio.node (extraResources do electron-builder)
+ * - dev: native/telao-audio/build/Release/telao_audio.node
+ */
+function loadBinding(): { binding: Binding | null; error: Error | null } {
+  if (process.platform !== 'win32') return { binding: null, error: new Error('só funciona no Windows') };
+  const nativeRequire = createRequire(__filename);
+  let file = '';
+  try {
+    file = app.isPackaged
+      ? join(process.resourcesPath, 'native', 'telao_audio.node')
+      : join(dirname(nativeRequire.resolve('telao-audio/package.json')), 'build', 'Release', 'telao_audio.node');
+    return { binding: nativeRequire(file) as Binding, error: null };
+  } catch (err) {
+    const error = err instanceof Error ? err : new Error(String(err));
+    console.warn(LOG, 'falha ao carregar', file || '(caminho não resolvido)', error.message);
+    return { binding: null, error };
+  }
+}
+
+const loaded = loadBinding();
+const telaoAudio = {
+  available: loaded.binding !== null,
+  loadError: loaded.error,
+  ...(loaded.binding as Binding),
+};
 
 interface Session {
   pid: number;
@@ -43,6 +74,7 @@ export function listAudioProcesses(): AudioProcessInfo[] {
 }
 
 export function startProcessAudio(owner: WebContents, pid: number): void {
+  if (!telaoAudio.available) throw new Error(`addon de áudio indisponível: ${telaoAudio.loadError?.message ?? ''}`);
   stopProcessAudio();
   const { port1, port2 } = new MessageChannelMain();
   let blocks = 0;
