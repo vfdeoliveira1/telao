@@ -143,4 +143,10 @@ check(sysRatio >= 0.6 && sysInfo.peak > 0.1, 'som do sistema capturado (alvo + i
 target.kill();
 intruder.kill();
 console.log(failed ? '\nFALHOU' : '\nTUDO CERTO');
+// resumo visível sem login no GitHub (anotação)
+if (process.env['GITHUB_ACTIONS']) {
+  console.log(
+    `::notice title=Áudio Linux::app ${(procRatio * 100).toFixed(0)}% do tempo real, ~${freq.toFixed(0)} Hz (esperado 440); sistema ${(sysRatio * 100).toFixed(0)}%; ${failed ? 'FALHOU' : 'ok'}`,
+  );
+}
 process.exit(failed ? 1 : 0);
