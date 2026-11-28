@@ -510,7 +510,8 @@
 
     .game-panel .ttt-grid {
       gap: 6px;
-      width: min(300px, 100%, max(110px, calc(100cqh - 140px)));
+      /* sobra: padding 20 + bordas 2 + 3 espaços de 8 + jogadores ~44 + status 22 + botões ~38 */
+      width: min(300px, 100%, max(110px, calc(100cqh - 160px)));
     }
   }
 }

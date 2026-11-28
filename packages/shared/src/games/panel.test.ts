@@ -418,3 +418,59 @@ describe('galeria com jogo', () => {
     expect(gallery.pinned).toBeNull();
   });
 });
+
+describe('sala só para jogos (palco vazio)', () => {
+  let stage: HTMLElement;
+  let gallery: Gallery;
+  beforeEach(() => {
+    stage = document.createElement('div');
+    const strip = document.createElement('div');
+    const video = document.createElement('video');
+    stage.append(video, strip);
+    document.body.append(stage);
+    gallery = new Gallery({ stage, mainVideo: video, strip, mainLabel: 'Sala', emptyText: 'Nenhum vídeo.' });
+  });
+  afterEach(() => stage.remove());
+  const empty = () => q(stage, '.gallery-empty')!;
+
+  it('não aparece antes de a transmissão existir (quem fala é o "Conectando…")', () => {
+    expect(gallery.stageIsEmpty).toBe(false);
+    expect(empty().hidden).toBe(true);
+  });
+
+  it('aparece quando a transmissão não tem imagem e não há câmera nem jogo', () => {
+    gallery.setMainStream(new MediaStream());
+    gallery.setMainVideoActive(false);
+    expect(gallery.stageIsEmpty).toBe(true);
+    expect(empty().hidden).toBe(false);
+    expect(empty().textContent).toBe('Nenhum vídeo.');
+  });
+
+  it('some com uma câmera, com um jogo, ou quando a transmissão volta a ter imagem', () => {
+    gallery.setMainStream(new MediaStream());
+    gallery.setMainVideoActive(false);
+
+    gallery.setCam('ana', 'Ana', new MediaStream());
+    expect(empty().hidden).toBe(true);
+    gallery.setCam('ana', 'Ana', null);
+    expect(empty().hidden).toBe(false);
+
+    gallery.setGame(document.createElement('div'), 'Jogo');
+    expect(empty().hidden).toBe(true);
+    gallery.setGame(null);
+    expect(empty().hidden).toBe(false);
+
+    const withVideo = new MediaStream();
+    withVideo.addTrack({ kind: 'video' } as MediaStreamTrack);
+    gallery.setMainStream(withVideo);
+    gallery.setMainVideoActive(true);
+    expect(empty().hidden).toBe(true);
+  });
+
+  it('volta a esconder quando a conexão cai (sem transmissão)', () => {
+    gallery.setMainStream(new MediaStream());
+    gallery.setMainVideoActive(false);
+    gallery.setMainStream(null);
+    expect(empty().hidden).toBe(true);
+  });
+});

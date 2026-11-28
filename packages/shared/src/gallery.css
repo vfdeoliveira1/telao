@@ -187,3 +187,22 @@
     height: 100%;
   }
 }
+
+/* palco vazio (sala só para jogos): fica atrás da faixa e dos controles */
+.gallery-empty {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted, #9097a6);
+  font-size: 15px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+.gallery-empty[hidden] {
+  display: none !important;
+}

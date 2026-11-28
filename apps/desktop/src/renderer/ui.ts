@@ -79,6 +79,7 @@ const gallery = new Gallery({
   mainVideo: preview,
   strip: byId('cams'),
   mainLabel: 'Transmissão',
+  emptyText: 'Sala só para jogos. Use 🎮 Jogos para chamar alguém, ou compartilhe uma janela.',
 });
 /** Jogos: criado junto com a transmissão (usa o GameClient do Host), destruído ao parar. */
 let gameUI: GameUI | null = null;
@@ -249,14 +250,16 @@ function renderControls(): void {
   unshareBtn.hidden = !sharing;
   unshareBtn.disabled = switchingWindow;
   startBtn.hidden = live;
-  // sem janela escolhida dá para transmitir só a câmera
-  startBtn.disabled = (!selected && !myCam) || starting;
+  // sem janela dá para abrir a sala só com a câmera, ou só para jogos (sem câmera também)
+  startBtn.disabled = starting;
   startBtn.textContent = starting
     ? 'Iniciando…'
-    : !selected && myCam
-      ? 'Iniciar só com a câmera'
-      : 'Iniciar transmissão';
-  startBtn.title = !selected && !myCam ? 'Escolha uma janela ou ligue sua câmera' : '';
+    : selected
+      ? 'Iniciar transmissão'
+      : myCam
+        ? 'Iniciar só com a câmera'
+        : 'Iniciar sala só para jogos';
+  startBtn.title = selected ? '' : 'Sem janela escolhida a sala fica só com câmeras, chat e jogos';
   newCodeBtn.disabled = live;
   copyBtn.disabled = !live;
   copyBtn.title = live ? '' : 'Inicie a transmissão primeiro';
@@ -451,12 +454,11 @@ function stopMeter(): void {
 // ---------- Transmissão ----------
 
 async function start(): Promise<void> {
-  // sem janela, só com a câmera ligada (transmissão só de câmeras)
-  if ((!selected && !myCam) || host || starting) return;
+  if (host || starting) return;
   starting = true;
   renderControls();
   const source = selected;
-  const title = source ? source.name : 'Só câmeras';
+  const title = source ? source.name : idleTitle();
   let result: Awaited<ReturnType<typeof Capture.start>>;
   try {
     result = await Capture.start(source?.id ?? null, selectedAudio(), currentQuality());
@@ -529,6 +531,11 @@ async function start(): Promise<void> {
   renderControls();
 }
 
+/** Nome da sala quando não há janela compartilhada. */
+function idleTitle(): string {
+  return myCam || shownViewerCams.size > 0 ? 'Só câmeras' : 'Sala de jogos';
+}
+
 // ---------- Janela ao vivo (compartilhar / trocar / parar, sem parar a transmissão) ----------
 
 function openLivePicker(): void {
@@ -583,7 +590,7 @@ async function unshareWindowLive(message?: string): Promise<void> {
   try {
     await capture.setWindow(null, currentQuality());
     selected = null;
-    await applyLiveSource('Só câmeras');
+    await applyLiveSource(idleTitle());
     // o áudio do processo da janela não faz mais sentido
     if (capture.audioSource.kind === 'process') {
       await refreshAudioOptions(true, true);
@@ -598,13 +605,9 @@ async function unshareWindowLive(message?: string): Promise<void> {
 
 async function onSharedWindowClosed(): Promise<void> {
   if (!host) return;
-  // com câmera, continua só com as câmeras; sem nada para mostrar, encerra
-  if (myCam || shownViewerCams.size > 0) {
-    await unshareWindowLive('A janela compartilhada foi fechada. A transmissão continua com as câmeras.');
-  } else {
-    stop();
-    toast('A janela transmitida foi fechada.', true);
-  }
+  // a sala continua: ainda serve para câmeras, chat e jogos ("Parar transmissão" encerra)
+  const rest = myCam || shownViewerCams.size > 0 ? 'com as câmeras' : 'só para jogos e chat';
+  await unshareWindowLive(`A janela compartilhada foi fechada. A sala continua ${rest}.`);
 }
 
 function stop(): void {

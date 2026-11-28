@@ -158,6 +158,13 @@ Minijogos dentro da sala, entre o host e os espectadores aceitos. A transmissão
 - A janela flutuante do app não mostra o jogo.
 - Testes de interface rodam com `happy-dom` (`// @vitest-environment happy-dom` no topo do arquivo): `tictactoe/view.test.ts` e `panel.test.ts` (fluxo completo host + espectador pela interface, usando a sala em memória de `games/test-room.ts`).
 
+**Decisões da etapa 5.4 (valem sobre o texto acima)**
+- **Sala só para jogos:** sem janela e sem câmera o botão do app vira "Iniciar sala só para jogos" (com câmera, "Iniciar só com a câmera"; com janela, "Iniciar transmissão"). A sala usa a mesma track de vídeo reserva (`status { video: false }`), áudio padrão "Sem áudio", e o título é "Sala de jogos".
+- **Palco vazio:** sem imagem, sem câmera e sem jogo, a galeria mostra `emptyText` (no site: "Nenhum vídeo no momento. Toque em 🎮 para jogar…"). Só aparece depois que a transmissão existe, para não competir com o "Conectando…".
+- **A sala não encerra quando a janela compartilhada fecha:** ela continua para câmeras, chat e jogos ("Parar transmissão" encerra). Antes, sem câmera, encerrava.
+- **Queda no meio da partida** (testado no app real): o jogo pausa para todos ("Esperando Fulano voltar…"), quem volta com a ficha retoma com o mesmo id de jogador e o tabuleiro intacto; passou de 60 s ou `kick` encerra.
+- **Revanche** mantém o `sessionId` e o placar da série; o placar some quando a partida é encerrada (sair, kick, 60 s sem voltar).
+
 **Interface de um jogo (`games/types.ts`)**
  
 ```ts
@@ -271,7 +278,7 @@ No `parseMessage`, validar só o envelope (tipos, `sessionId` no formato base32,
    1. ✅ `games/types.ts`, `registry.ts` e a lógica do Jogo da Velha com testes (Vitest em `packages/shared`). Sem rede ainda.
    2. ✅ Mensagens `game_*` no `protocol.ts` + `GameSession` no host + `GameClient` no site (ligados ao `Host` e ao `main.ts`, ainda sem interface). Testado também com PeerJS real, incluindo cair e voltar com a ficha no meio da partida.
    3. ✅ UI: `panel.ts`, `tictactoe/view.ts` e o jogo como feed da galeria, no app e no site.
-   4. Desconexão/reconexão no meio da partida, revanche com placar e sala só para jogos.
+   4. ✅ Desconexão/reconexão no meio da partida, revanche com placar e sala só para jogos (testado também no app real com um espectador no Chrome).
    5. Próximos jogos (um por vez, cada um seguindo "Como adicionar um jogo novo").
 Terminar e testar cada fase antes de começar a próxima.
  

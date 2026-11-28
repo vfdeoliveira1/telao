@@ -38,6 +38,7 @@ const gallery = new Gallery({
   mainVideo: byId<HTMLVideoElement>('video'),
   strip: byId('cams'),
   mainLabel: 'Transmissão',
+  emptyText: 'Nenhum vídeo no momento. Toque em 🎮 para jogar com quem está transmitindo.',
 });
 const camBtn = byId<HTMLButtonElement>('cam-toggle');
 const toastEl = byId<HTMLElement>('toast');

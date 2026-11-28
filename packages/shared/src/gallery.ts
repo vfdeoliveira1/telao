@@ -30,6 +30,8 @@ export interface GalleryOptions {
   /** container da faixa de miniaturas (classe gallery-strip) */
   strip: HTMLElement;
   mainLabel: string;
+  /** Mensagem quando não há nada para mostrar no palco (sala só para jogos, sem partida). */
+  emptyText?: string;
   /** chamado quando muda o que está no palco ou a faixa */
   onChange?(): void;
 }
@@ -53,6 +55,7 @@ export class Gallery {
   private readonly feeds = new Map<string, Feed>();
   private pinnedId: string | null = null;
   private readonly gameStage: HTMLElement;
+  private readonly emptyEl: HTMLElement;
   /** o que a pessoa escolheu ver no palco enquanto há jogo (null = o jogo) */
   private stageChoice: string | null = null;
   /** false quando a track de vídeo da transmissão é só reserva (host só com câmera) */
@@ -72,6 +75,13 @@ export class Gallery {
     this.stageVideo.autoplay = true;
     this.stageVideo.hidden = true;
     o.stage.append(this.stageVideo);
+
+    // palco vazio: sala só para jogos e ninguém jogando
+    this.emptyEl = this.doc.createElement('div');
+    this.emptyEl.className = 'gallery-empty';
+    this.emptyEl.textContent = o.emptyText ?? 'Nada para mostrar por enquanto.';
+    this.emptyEl.hidden = true;
+    o.stage.append(this.emptyEl);
 
     // painel do jogo (por cima do vídeo, abaixo da faixa e da barra de fixado)
     this.gameStage = this.doc.createElement('div');
@@ -192,6 +202,13 @@ export class Gallery {
 
   get hasGame(): boolean {
     return this.feeds.has(GAME_FEED_ID);
+  }
+
+  /** O palco não tem nada para mostrar (sem imagem, sem câmera, sem jogo)? */
+  get stageIsEmpty(): boolean {
+    // só depois que a transmissão existe: antes disso quem fala é o "Conectando…"
+    const connected = (this.feeds.get(MAIN_FEED_ID)?.stream ?? null) !== null;
+    return connected && this.stageFeedId() === MAIN_FEED_ID && !this.mainHasVideo() && !this.feeds.has(GAME_FEED_ID);
   }
 
   /** O jogo está no palco agora? */
@@ -408,6 +425,7 @@ export class Gallery {
     this.stageVideo.hidden = !camOnStage;
     this.o.mainVideo.classList.toggle('gallery-behind', camOnStage || gameOnStage);
     this.gameStage.hidden = !gameOnStage;
+    this.emptyEl.hidden = !this.stageIsEmpty;
 
     // faixa
     let visibleTiles = 0;
