@@ -71,6 +71,7 @@ jobs:
           sudo apt-get install -y pulseaudio pulseaudio-utils xvfb x11-utils
       - run: bash .github/scripts/run-logged.sh "npm ci" npm ci
       - run: bash .github/scripts/run-logged.sh "typecheck" npm run typecheck
+      - run: bash .github/scripts/run-logged.sh "testes unitários" npm test -w @telao/shared
       - name: PulseAudio com uma saída de mentira
         run: |
           pulseaudio -D --exit-idle-time=-1
