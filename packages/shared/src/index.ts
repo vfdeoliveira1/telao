@@ -4,3 +4,6 @@ export * from './sdp';
 export * from './peer';
 export * from './gallery';
 export * from './chat';
+export * from './games/types';
+export * from './games/registry';
+export * from './games/tictactoe/logic';
