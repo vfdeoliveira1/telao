@@ -28,6 +28,8 @@ export interface GameRules<S, M> {
   applyMove(state: S, by: PlayerId, move: M): S | { error: string };
   /** `null` = partida em andamento. */
   result(state: S): GameResult | null;
+  /** De quem é a vez (o painel mostra "Sua vez" / "Vez de Fulano"). Opcional: jogos sem turno omitem. */
+  currentPlayer?(state: S): PlayerId | null;
   /** Para jogos com informação escondida (padrão: o estado inteiro). */
   publicState?(state: S, viewer: PlayerId | null): unknown;
 }

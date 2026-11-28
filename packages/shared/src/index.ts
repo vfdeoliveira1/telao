@@ -9,3 +9,6 @@ export * from './games/registry';
 export * from './games/tictactoe/logic';
 export * from './games/session';
 export * from './games/client';
+export * from './games/definitions';
+export * from './games/tictactoe/view';
+export * from './games/panel';

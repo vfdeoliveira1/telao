@@ -348,6 +348,13 @@ export class Host {
     }
   }
 
+  /** Espectadores conectados e aceitos, com o id de jogador (para convidar para um jogo). */
+  gamePlayers(): { id: string; name: string }[] {
+    const seen = new Map<string, string>();
+    for (const e of this.connectedEntries()) seen.set(e.playerId, e.link.name);
+    return [...seen].map(([id, name]) => ({ id, name }));
+  }
+
   /** Nome do host nos jogos e no chat. */
   setHostName(name: string): void {
     this.hostName = name;

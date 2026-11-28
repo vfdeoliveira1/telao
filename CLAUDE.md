@@ -146,6 +146,18 @@ Minijogos dentro da sala, entre o host e os espectadores aceitos. A transmissão
 - Informação escondida: o estado de cada pessoa passa por `publicState(state, viewer)`; quem só assiste recebe com `viewer = null`.
 - `GameSession`/`GameClient` não usam DOM nem rede (o envio é injetado); os testes em `games/session.test.ts` rodam uma sala em memória em que **toda mensagem passa por `JSON` + `parseMessage`**.
 
+**Decisões da etapa 5.3 (valem sobre o texto acima)**
+- `GameRules` ganhou `currentPlayer?(state)` (opcional): é como o painel genérico sabe de quem é a vez ("Sua vez" / "Vez de Fulano"). Jogo sem turno omite.
+- O `registry.ts` continua só com as regras (host, testes e Node não puxam DOM). A lista com interface é `games/definitions.ts` (`GAME_DEFINITIONS`, regras + `createView`): jogo novo entra nos dois.
+- **`GameUI` (`games/panel.ts`)** é o que é comum a todo jogo, igual no app e no site: painel da partida (título, rodada, jogadores com cor/placar/vez, status, Revanche/Sair), menu 🎮 (host escolhe jogo e adversários; espectador pede para jogar), cartões de convite e de pedidos, e avisos curtos. Só DOM; fala com a rede pelo `GameClient` e, no host, pelos `HostControls`. A UI vive dentro do palco (`layer`), então aparece também em tela cheia.
+- **Galeria:** `Gallery.setGame(el)` põe o painel no palco (`GAME_FEED_ID`) e a transmissão vai para a faixa. Com jogo na sala, **clicar numa miniatura troca o que está no palco** (o jogo fica na faixa, com o selo "sua vez"); o 📌 da miniatura fixa/cobre como antes. Sem jogo, clicar continua fixando. `focus(id)` faz a troca por código.
+- Quem joga sai de um fixado que esconderia o jogo; quem só assiste não é forçado e tem o botão "Ver a transmissão".
+- Teclado: o painel do jogo não deixa os atalhos da página vazarem (Enter abre o chat, F, M, C…), mas Esc passa. No Jogo da Velha: setas movem o foco, Enter/Espaço marca, teclado numérico mapeia as casas pela posição.
+- O tabuleiro se adapta à altura do palco com container queries (a prévia do app é baixa) e fica jogável no celular. As casas usam `aria-disabled` (não `disabled`) para o teclado e leitores de tela continuarem navegando.
+- Botão 🎮: no site (tecla **G**), só habilitado enquanto assiste; no app, no cabeçalho do painel ao vivo. Pedidos de jogo com o app escondido viram notificação.
+- A janela flutuante do app não mostra o jogo.
+- Testes de interface rodam com `happy-dom` (`// @vitest-environment happy-dom` no topo do arquivo): `tictactoe/view.test.ts` e `panel.test.ts` (fluxo completo host + espectador pela interface, usando a sala em memória de `games/test-room.ts`).
+
 **Interface de um jogo (`games/types.ts`)**
  
 ```ts
@@ -258,7 +270,7 @@ No `parseMessage`, validar só o envelope (tipos, `sessionId` no formato base32,
 5. **Fase 5 – Jogos:** em etapas, testando cada uma:
    1. ✅ `games/types.ts`, `registry.ts` e a lógica do Jogo da Velha com testes (Vitest em `packages/shared`). Sem rede ainda.
    2. ✅ Mensagens `game_*` no `protocol.ts` + `GameSession` no host + `GameClient` no site (ligados ao `Host` e ao `main.ts`, ainda sem interface). Testado também com PeerJS real, incluindo cair e voltar com a ficha no meio da partida.
-   3. UI: `panel.ts`, `tictactoe/view.ts` e o jogo como feed da galeria, no app e no site.
+   3. ✅ UI: `panel.ts`, `tictactoe/view.ts` e o jogo como feed da galeria, no app e no site.
    4. Desconexão/reconexão no meio da partida, revanche com placar e sala só para jogos.
    5. Próximos jogos (um por vez, cada um seguindo "Como adicionar um jogo novo").
 Terminar e testar cada fase antes de começar a próxima.

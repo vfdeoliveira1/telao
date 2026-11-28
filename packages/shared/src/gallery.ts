@@ -8,6 +8,10 @@
 //   2. na barra, "Tela cheia" leva para a tela cheia do sistema.
 //   Sair da tela cheia mantém fixado; Esc (fora da tela cheia) ou ✕ desafixa.
 //
+// Jogo: `setGame(el)` põe o painel do jogo no palco e a transmissão vai para a faixa. Clicar numa
+// miniatura troca o que está no palco (o jogo fica na faixa, com um selo "sua vez" se for o caso);
+// o 📌 da miniatura fixa/cobre como antes.
+//
 // O vídeo principal é do app (no site ele toca o som do filme). Quando uma webcam está no
 // palco, ela aparece num <video> por cima e o principal só fica invisível — o som continua.
 
@@ -15,6 +19,8 @@ import './gallery.css';
 import { HOST_CAM_ID } from './config';
 
 export const MAIN_FEED_ID = 'main';
+/** O jogo da sala como item do palco (um elemento DOM, não um vídeo). */
+export const GAME_FEED_ID = 'game';
 
 export interface GalleryOptions {
   /** elemento do palco (contém o vídeo principal e a faixa); precisa estar posicionado */
@@ -46,6 +52,9 @@ export class Gallery {
   private readonly fullscreenBtn: HTMLButtonElement;
   private readonly feeds = new Map<string, Feed>();
   private pinnedId: string | null = null;
+  private readonly gameStage: HTMLElement;
+  /** o que a pessoa escolheu ver no palco enquanto há jogo (null = o jogo) */
+  private stageChoice: string | null = null;
   /** false quando a track de vídeo da transmissão é só reserva (host só com câmera) */
   private mainVideoActive = true;
   /** faixa visível no modo normal (botão 👥) */
@@ -63,6 +72,12 @@ export class Gallery {
     this.stageVideo.autoplay = true;
     this.stageVideo.hidden = true;
     o.stage.append(this.stageVideo);
+
+    // painel do jogo (por cima do vídeo, abaixo da faixa e da barra de fixado)
+    this.gameStage = this.doc.createElement('div');
+    this.gameStage.className = 'gallery-game';
+    this.gameStage.hidden = true;
+    o.stage.append(this.gameStage);
 
     // barra do modo fixado
     this.pinBar = this.doc.createElement('div');
@@ -142,6 +157,48 @@ export class Gallery {
     this.render();
   }
 
+  /** Põe o jogo no palco (el) ou tira (null). O elemento é do GameUI. */
+  setGame(el: HTMLElement | null, label = 'Jogo'): void {
+    if (!el) {
+      this.gameStage.replaceChildren();
+      this.removeFeed(GAME_FEED_ID);
+      this.stageChoice = null;
+      return;
+    }
+    if (this.gameStage.firstElementChild !== el) this.gameStage.replaceChildren(el);
+    const feed = this.feeds.get(GAME_FEED_ID);
+    if (feed) {
+      this.setLabel(feed, label);
+    } else {
+      this.addGameTile(label);
+      this.stageChoice = null; // o jogo que começa vai para o palco
+    }
+    this.render();
+  }
+
+  /** Selo na miniatura do jogo (ex: "sua vez"); null tira. */
+  setGameBadge(text: string | null): void {
+    const badge = this.feeds.get(GAME_FEED_ID)?.tile.querySelector<HTMLElement>('.gallery-game-badge');
+    if (!badge) return;
+    badge.textContent = text ?? '';
+    badge.hidden = !text;
+  }
+
+  /** Escolhe o que aparece no palco enquanto há jogo (null = o jogo). Sem jogo não faz nada. */
+  focus(id: string | null): void {
+    this.stageChoice = id;
+    this.render();
+  }
+
+  get hasGame(): boolean {
+    return this.feeds.has(GAME_FEED_ID);
+  }
+
+  /** O jogo está no palco agora? */
+  get gameOnStage(): boolean {
+    return this.hasGame && this.stageFeedId() === GAME_FEED_ID;
+  }
+
   /** Etapa 1: a imagem cobre o app/site inteiro (sem tela cheia). */
   pin(id: string): void {
     if (!this.feeds.has(id)) return;
@@ -202,9 +259,14 @@ export class Gallery {
     return this.mainVideoActive && !!stream && stream.getVideoTracks().length > 0;
   }
 
-  /** O que está no palco: o fixado; senão a transmissão; sem vídeo na transmissão, uma webcam. */
+  /** O que está no palco: o fixado; com jogo, a escolha (padrão o jogo); senão a transmissão; sem vídeo, uma webcam. */
   private stageFeedId(): string {
     if (this.pinnedId !== null) return this.pinnedId;
+    if (this.feeds.has(GAME_FEED_ID)) {
+      const c = this.stageChoice;
+      const valid = c !== null && this.feeds.has(c) && (c !== MAIN_FEED_ID || this.mainHasVideo());
+      return valid ? c : GAME_FEED_ID;
+    }
     if (this.mainHasVideo()) return MAIN_FEED_ID;
     if (this.feeds.has(HOST_CAM_ID)) return HOST_CAM_ID;
     for (const id of this.feeds.keys()) if (id !== MAIN_FEED_ID) return id;
@@ -227,11 +289,15 @@ export class Gallery {
     pinEl.className = 'gallery-pin';
     pinEl.textContent = '📌';
     tile.append(video, labelEl, pinEl);
-    tile.addEventListener('click', () => this.pin(id));
+    pinEl.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.pin(id);
+    });
+    tile.addEventListener('click', () => this.onTileClick(id));
     tile.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' || ev.key === ' ') {
         ev.preventDefault();
-        this.pin(id);
+        this.onTileClick(id);
       }
     });
 
@@ -247,6 +313,62 @@ export class Gallery {
     }
   }
 
+  /** Miniatura do jogo: um ícone no lugar do vídeo. */
+  private addGameTile(label: string): void {
+    const tile = this.doc.createElement('div');
+    tile.className = 'gallery-tile gallery-game-tile';
+    tile.tabIndex = 0;
+    tile.setAttribute('role', 'button');
+    const icon = this.doc.createElement('span');
+    icon.className = 'gallery-game-icon';
+    icon.textContent = '🎮';
+    const labelEl = this.doc.createElement('span');
+    labelEl.className = 'gallery-label';
+    const badge = this.doc.createElement('span');
+    badge.className = 'gallery-game-badge';
+    badge.hidden = true;
+    const pinEl = this.doc.createElement('span');
+    pinEl.className = 'gallery-pin';
+    pinEl.textContent = '📌';
+    pinEl.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.pin(GAME_FEED_ID);
+    });
+    tile.append(icon, labelEl, badge, pinEl);
+    tile.addEventListener('click', () => this.onTileClick(GAME_FEED_ID));
+    tile.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        this.onTileClick(GAME_FEED_ID);
+      }
+    });
+    const feed: Feed = {
+      id: GAME_FEED_ID,
+      label,
+      stream: null,
+      mirrored: false,
+      tile,
+      video: this.doc.createElement('video'),
+      labelEl,
+    };
+    this.feeds.set(GAME_FEED_ID, feed);
+    this.setLabel(feed, label);
+    // o jogo vem logo depois da transmissão
+    const main = this.feeds.get(MAIN_FEED_ID)?.tile;
+    if (main?.nextSibling) this.o.strip.insertBefore(tile, main.nextSibling);
+    else this.o.strip.append(tile);
+  }
+
+  /** Com jogo na sala, clicar numa miniatura troca o que está no palco; sem jogo, fixa. */
+  private onTileClick(id: string): void {
+    if (this.feeds.has(GAME_FEED_ID) && this.pinnedId === null) {
+      this.stageChoice = id === GAME_FEED_ID ? null : id;
+      this.render();
+    } else {
+      this.pin(id);
+    }
+  }
+
   private removeFeed(id: string): void {
     const feed = this.feeds.get(id);
     if (!feed) return;
@@ -255,19 +377,23 @@ export class Gallery {
     this.feeds.delete(id);
     // a webcam fixada desligou: desafixa
     if (this.pinnedId === id) this.unpin();
+    if (this.stageChoice === id) this.stageChoice = null;
     this.render();
   }
 
   private setLabel(feed: Feed, label: string): void {
     feed.label = label;
     feed.labelEl.textContent = label;
-    feed.tile.title = `${label} — clique para fixar`;
+    feed.tile.title = this.feeds.has(GAME_FEED_ID)
+      ? `${label} — clique para ver no palco`
+      : `${label} — clique para fixar`;
   }
 
   private render(): void {
     const onStage = this.stageFeedId();
     const stageFeed = this.feeds.get(onStage);
-    const camOnStage = onStage !== MAIN_FEED_ID && stageFeed !== undefined;
+    const gameOnStage = onStage === GAME_FEED_ID && stageFeed !== undefined;
+    const camOnStage = onStage !== MAIN_FEED_ID && !gameOnStage && stageFeed !== undefined;
 
     // palco: webcam por cima do vídeo principal (que continua tocando o som)
     if (camOnStage) {
@@ -280,7 +406,8 @@ export class Gallery {
       this.stageVideo.srcObject = null;
     }
     this.stageVideo.hidden = !camOnStage;
-    this.o.mainVideo.classList.toggle('gallery-behind', camOnStage);
+    this.o.mainVideo.classList.toggle('gallery-behind', camOnStage || gameOnStage);
+    this.gameStage.hidden = !gameOnStage;
 
     // faixa
     let visibleTiles = 0;
@@ -292,6 +419,8 @@ export class Gallery {
     }
     const wanted = this.pinnedId === null ? this.stripNormal : this.stripPinned;
     this.o.strip.hidden = !wanted || visibleTiles === 0;
+    // o painel do jogo desvia da faixa
+    this.gameStage.classList.toggle('has-strip', !this.o.strip.hidden);
 
     // modo fixado: cobre tudo + barra
     const pinned = this.pinnedId !== null;

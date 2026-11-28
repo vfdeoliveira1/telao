@@ -5,6 +5,7 @@ import {
   ChatView,
   createViewer,
   GameClient,
+  GameUI,
   Gallery,
   HOST_CAM_ID,
   MAX_NAME_LENGTH,
@@ -113,7 +114,11 @@ function stopMyCam(): void {
 function setWatching(value: boolean): void {
   watching = value;
   // sem conexão não há partida: o host manda tudo de novo quando eu voltar com a ficha
-  if (!value) gameClient.reset();
+  if (!value) {
+    gameClient.reset();
+    gameUI.closeMenu();
+  }
+  gameBtn.disabled = !value;
   chat.setEnabled(value, value ? undefined : 'Sem conexão com a sala');
   if (!value) gallery.clearCams();
   if (myCam) gallery.setCam(SELF_CAM_ID, 'Você', myCam, true);
@@ -129,11 +134,14 @@ byId('strip-toggle').addEventListener('click', () => gallery.toggleStrip());
 const gameClient = new GameClient({
   send: (msg) => session?.send(msg),
   events: {
-    onGame: (g) => console.info('[game]', g ? `${g.gameId} seq ${g.seq}${g.result ? ' (fim)' : ''}` : 'sem partida'),
-    onInvite: (i) => i && console.info('[game] convite de', i.from, 'para', i.gameId),
-    onNotice: (text) => toast(text),
+    onGame: (g) => gameUI.onGame(g),
+    onInvite: (i) => gameUI.onInvite(i),
+    onNotice: (text) => gameUI.onNotice(text),
   },
 });
+const gameUI = new GameUI({ client: gameClient, gallery, layer: stage });
+const gameBtn = byId<HTMLButtonElement>('game-toggle');
+gameBtn.addEventListener('click', () => gameUI.toggleMenu());
 
 // ---------- Chat ----------
 
@@ -451,6 +459,9 @@ document.addEventListener('keydown', (ev) => {
       break;
     case 'c':
       gallery.toggleStrip();
+      break;
+    case 'g':
+      if (watching) gameUI.toggleMenu();
       break;
     case 'enter':
       ev.preventDefault();

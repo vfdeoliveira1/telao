@@ -6,6 +6,7 @@ import {
   DEFAULT_CODEC,
   DEFAULT_QUALITY_ID,
   Gallery,
+  GameUI,
   generateRoomCode,
   isVideoCodec,
   QUALITY_PRESETS,
@@ -79,6 +80,11 @@ const gallery = new Gallery({
   strip: byId('cams'),
   mainLabel: 'Transmissão',
 });
+/** Jogos: criado junto com a transmissão (usa o GameClient do Host), destruído ao parar. */
+let gameUI: GameUI | null = null;
+const gameBtn = byId<HTMLButtonElement>('game-toggle');
+gameBtn.addEventListener('click', () => gameUI?.toggleMenu());
+
 const floating = new FloatingCams({
   onOpenChange: (open) => floatBtn.classList.toggle('active', open),
   onChatSend: (text) => sendChat(text),
@@ -481,6 +487,14 @@ async function start(): Promise<void> {
     onRejoin: (name) => toast(`${name} reconectou`),
     onCamsChanged: renderViewerCams,
     onChat: (from, text) => addChat({ from, text }),
+    onGame: (g) => gameUI?.onGame(g),
+    onGameNotice: (text) => gameUI?.onNotice(text),
+    onGameRequests: (requests) => {
+      gameUI?.setRequests(requests);
+      const last = requests.at(-1);
+      if (last) void window.telao.requestAttention(`${last.name} quer jogar. Abra o Telão para aceitar.`);
+    },
+    onGamePhase: (snapshot) => gameUI?.setPhase(snapshot),
     onSignaling: (state, detail) => {
       setSignal(state, detail);
       if (state === 'error') toast(`Erro na sinalização: ${detail ?? 'desconhecido'}`, true);
@@ -495,6 +509,19 @@ async function start(): Promise<void> {
       toast('Alguém tentou conectar, mas a conexão direta não completou (firewall, VPN ou rede).', true),
   });
   host.setHostName(hostName());
+  const live = host;
+  gameUI = new GameUI({
+    client: live.gameClient,
+    gallery,
+    layer: byId('stage'),
+    host: {
+      viewers: () => live.gamePlayers(),
+      openInvite: (gameId, ids) => live.game.openInvite(gameId, ids),
+      acceptRequest: (from) => live.game.acceptRequest(from),
+      declineRequest: (from) => live.game.declineRequest(from),
+      cancelInvite: () => live.game.end('O convite foi cancelado.'),
+    },
+  });
   if (myCam) host.setLocalCam(hostName(), myCam);
   setChatEnabled(true);
   starting = false;
@@ -584,6 +611,8 @@ function stop(): void {
   livePicking = false;
   host?.stop();
   host = null;
+  gameUI?.destroy();
+  gameUI = null;
   setChatEnabled(false);
   capture?.stop();
   capture = null;

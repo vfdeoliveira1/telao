@@ -87,4 +87,8 @@ export const ticTacToeRules: GameRules<TicTacToeState, TicTacToeMove> = {
   result(state) {
     return state.result;
   },
+
+  currentPlayer(state) {
+    return state.result ? null : state.turn;
+  },
 };

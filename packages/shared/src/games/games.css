@@ -1,0 +1,556 @@
+/* Jogos (site e app). Usa as variáveis do tema quando existem; o resto são valores padrão. */
+
+/* ---------- palco: o jogo ocupa o lugar do vídeo ---------- */
+
+.gallery-game {
+  position: absolute;
+  inset: 0 0 var(--gallery-bottom, 0) 0;
+  z-index: 1;
+  display: grid;
+  /* coluna do tamanho do palco (senão o painel se dimensiona pelo conteúdo e vaza no celular) */
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  padding: 12px;
+  background: var(--bg, #0d0f14);
+  overflow: auto;
+  /* o tabuleiro se adapta à altura do palco (a prévia do app é baixa) */
+  container: gamestage / size;
+}
+
+.gallery-game[hidden] {
+  display: none !important;
+}
+
+/* desvia da faixa de câmeras */
+.gallery-game.has-strip {
+  padding-right: calc(clamp(120px, 15vw, 220px) + 24px);
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .gallery-game.has-strip {
+    padding-right: 12px;
+    padding-bottom: calc(clamp(64px, 13vh, 110px) + 24px);
+  }
+}
+
+/* miniatura do jogo na faixa */
+.gallery-game-tile {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #1b2030, #12151e);
+}
+
+.gallery-game-icon {
+  font-size: 34px;
+  line-height: 1;
+}
+
+.gallery-game-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent, #e8b04a);
+  color: var(--accent-text, #1a1408);
+  font-size: 11px;
+  font-weight: 700;
+  animation: game-pulse 1.4s ease-in-out infinite;
+}
+
+.gallery-game-badge[hidden] {
+  display: none !important;
+}
+
+@keyframes game-pulse {
+  50% {
+    transform: scale(1.12);
+  }
+}
+
+/* ---------- painel da partida ---------- */
+
+.game-panel {
+  width: min(460px, 100%);
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: var(--surface, #171a22);
+  border: 1px solid var(--border, #2a2f3b);
+  border-radius: 16px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45);
+  color: var(--text, #e8eaf0);
+  font-size: 14px;
+}
+
+.game-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.game-title {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.game-round {
+  color: var(--muted, #9097a6);
+  font-size: 12px;
+}
+
+.game-players {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.game-player {
+  flex: 1 1 140px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 2px solid transparent;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.game-player.turn {
+  border-color: var(--player-color);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.game-player.away {
+  opacity: 0.5;
+}
+
+.game-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--player-color);
+}
+
+.game-player-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.game-score {
+  flex: none;
+  font-weight: 700;
+  font-size: 18px;
+  color: var(--player-color);
+}
+
+.game-draws {
+  flex: 1 0 100%;
+  text-align: center;
+  color: var(--muted, #9097a6);
+  font-size: 12px;
+}
+
+.game-status {
+  min-height: 22px;
+  text-align: center;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.game-status[data-tone='turn'] {
+  color: var(--accent, #e8b04a);
+}
+
+.game-status[data-tone='win'] {
+  color: #7bd389;
+}
+
+.game-status[data-tone='lose'] {
+  color: #e5737b;
+}
+
+.game-status[data-tone='wait'],
+.game-status[data-tone='draw'] {
+  color: var(--muted, #9097a6);
+}
+
+.game-board {
+  display: grid;
+  place-items: center;
+}
+
+/* pausado ou só assistindo: o tabuleiro fica visível mas sem resposta */
+.game-panel.is-paused .game-board {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.game-panel.is-spectator .game-board {
+  pointer-events: none;
+}
+
+.game-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.game-actions:empty {
+  display: none;
+}
+
+/* botões do jogo (o site e o app têm estilos de botão próprios; aqui só o necessário) */
+.game-panel button,
+.game-menu button,
+.game-card button {
+  font: inherit;
+  cursor: pointer;
+  color: var(--text, #e8eaf0);
+  background: var(--surface-2, #1f2330);
+  border: 1px solid var(--border, #2a2f3b);
+  border-radius: 8px;
+  padding: 8px 14px;
+}
+
+.game-panel button:hover:not(:disabled),
+.game-menu button:hover:not(:disabled),
+.game-card button:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+
+.game-panel button:disabled,
+.game-menu button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.game-panel button.primary,
+.game-menu button.primary,
+.game-card button.primary {
+  background: var(--accent, #e8b04a);
+  color: var(--accent-text, #1a1408);
+  border-color: var(--accent, #e8b04a);
+  font-weight: 600;
+}
+
+.game-menu button.danger {
+  background: var(--danger, #e5534b);
+  border-color: var(--danger, #e5534b);
+  color: #fff;
+}
+
+.game-menu button.ghost {
+  background: transparent;
+  border: none;
+  padding: 4px 8px;
+}
+
+/* ---------- cartões (convite / pedido) e avisos ---------- */
+
+.game-cards {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 8;
+  width: min(440px, calc(100% - 24px));
+  display: grid;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.game-cards:empty {
+  display: none;
+}
+
+.game-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  background: var(--surface, #171a22);
+  border: 1px solid var(--accent, #e8b04a);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  color: var(--text, #e8eaf0);
+  font-size: 14px;
+  pointer-events: auto;
+}
+
+.game-card-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.game-card-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.game-notice {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--gallery-bottom, 12px) + 12px);
+  transform: translateX(-50%);
+  z-index: 8;
+  max-width: calc(100% - 24px);
+  padding: 8px 14px;
+  background: rgba(13, 15, 20, 0.95);
+  border: 1px solid var(--border, #2a2f3b);
+  border-radius: 10px;
+  color: var(--text, #e8eaf0);
+  font-size: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.game-notice[hidden] {
+  display: none !important;
+}
+
+/* ---------- menu ---------- */
+
+.game-menu {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.game-menu-card {
+  width: min(380px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  display: grid;
+  gap: 10px;
+  padding: 16px;
+  background: var(--surface, #171a22);
+  border: 1px solid var(--border, #2a2f3b);
+  border-radius: 14px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  color: var(--text, #e8eaf0);
+  font-size: 14px;
+}
+
+.game-menu-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+}
+
+.game-menu-note {
+  margin: 0;
+}
+
+.game-menu-note.muted {
+  color: var(--muted, #9097a6);
+}
+
+.game-menu-error {
+  margin: 0;
+  min-height: 0;
+  color: var(--danger, #e5534b);
+}
+
+.game-menu-error:empty {
+  display: none;
+}
+
+.game-list {
+  display: grid;
+  gap: 6px;
+}
+
+.game-list button {
+  text-align: left;
+  font-size: 15px;
+}
+
+.game-list button.selected {
+  border-color: var(--accent, #e8b04a);
+  box-shadow: inset 0 0 0 1px var(--accent, #e8b04a);
+}
+
+.game-guests {
+  display: grid;
+  gap: 4px;
+  max-height: 160px;
+  overflow: auto;
+}
+
+.game-guest {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.game-guest:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.game-guest input {
+  accent-color: var(--accent, #e8b04a);
+}
+
+/* ---------- Jogo da Velha ---------- */
+
+.ttt-grid {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  /* linhas iguais, senão elas se dimensionam pelo conteúdo quando a grade encolhe */
+  grid-template-rows: repeat(3, 1fr);
+  container-type: inline-size;
+  gap: 8px;
+  width: min(300px, 100%);
+  aspect-ratio: 1;
+}
+
+.ttt-grid .ttt-cell {
+  min-height: 0;
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  font-size: clamp(36px, 12vw, 64px);
+  font-weight: 800;
+  line-height: 1;
+  background: var(--surface-2, #1f2330);
+  border: 2px solid var(--border, #2a2f3b);
+  border-radius: 12px;
+  color: var(--text, #e8eaf0);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+  /* anula o padding dos botões do tema */
+  min-width: 0;
+}
+
+.ttt-grid .ttt-cell.x {
+  color: #e8b04a;
+}
+
+.ttt-grid .ttt-cell.o {
+  color: #5aa9e6;
+}
+
+.ttt-grid .ttt-cell.disabled {
+  cursor: default;
+}
+
+/* símbolo fantasma no hover (só na sua vez, em casa livre) */
+.ttt-grid .ttt-cell[data-ghost]:hover::after,
+.ttt-grid .ttt-cell[data-ghost]:focus-visible::after {
+  content: attr(data-ghost);
+  opacity: 0.3;
+}
+
+.ttt-grid .ttt-cell[data-ghost]:hover {
+  border-color: var(--accent, #e8b04a);
+  transform: scale(1.03);
+}
+
+.ttt-grid .ttt-cell:focus-visible {
+  outline: 3px solid var(--accent, #e8b04a);
+  outline-offset: 2px;
+}
+
+.ttt-grid .ttt-cell.last {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.ttt-grid .ttt-cell.win {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.ttt-grid.over .ttt-cell:not(.win) {
+  opacity: 0.55;
+}
+
+/* o símbolo acompanha a largura do tabuleiro */
+@supports (width: 1cqw) {
+  .ttt-grid .ttt-cell {
+    font-size: clamp(24px, 20cqw, 64px);
+  }
+}
+
+/* palco baixo: o tabuleiro encolhe para caber com placar e botões */
+@supports (width: 1cqh) {
+  .game-panel .ttt-grid {
+    width: min(300px, 100%, max(120px, calc(100cqh - 250px)));
+  }
+
+  @container gamestage (max-height: 480px) {
+    .game-panel {
+      gap: 8px;
+      padding: 10px 12px;
+    }
+
+    .game-head {
+      display: none;
+    }
+
+    .game-panel .ttt-grid {
+      gap: 6px;
+      width: min(300px, 100%, max(110px, calc(100cqh - 140px)));
+    }
+  }
+}
+
+/* risco animado da linha vencedora */
+.ttt-win-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.ttt-win-line line {
+  stroke: #fff;
+  stroke-width: 0.09;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  filter: drop-shadow(0 0 0.06px rgba(255, 255, 255, 0.9));
+}
+
+.ttt-win-line.draw line {
+  animation: ttt-draw 0.45s ease-out forwards;
+}
+
+@keyframes ttt-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ttt-win-line.draw line {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+
+  .gallery-game-badge {
+    animation: none;
+  }
+}
