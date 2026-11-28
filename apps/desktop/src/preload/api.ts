@@ -23,9 +23,16 @@ export interface AudioProcessInfo extends ProcessRef {
 }
 
 export interface AudioSupport {
-  /** addon telao-audio carregado */
+  /** captura de áudio por processo disponível (Windows: addon; Linux: PulseAudio/PipeWire) */
   available: boolean;
   error: string | null;
+  platform: 'win32' | 'linux' | 'other';
+  /**
+   * Como capturar "o som do sistema inteiro":
+   * - 'loopback': getDisplayMedia com loopback do Chromium (Windows)
+   * - 'backend': pelo mesmo backend do áudio por processo (Linux: monitor da saída padrão)
+   */
+  systemCapture: 'loopback' | 'backend';
 }
 
 export interface TrayState {
@@ -65,6 +72,8 @@ export interface TelaoApi {
    * `window.postMessage({ type: AUDIO_PORT_MESSAGE })` (MessagePort não passa pelo contextBridge).
    */
   startProcessAudio(pid: number): Promise<void>;
+  /** Som do sistema inteiro pelo backend (só quando `systemCapture === 'backend'`). Mesmo esquema de MessagePort. */
+  startSystemAudio(): Promise<void>;
   stopProcessAudio(): Promise<void>;
   /** Erro durante a captura (ex: dispositivo removido). Retorna função para cancelar. */
   onAudioError(callback: (message: string) => void): () => void;
@@ -84,6 +93,7 @@ export const IPC = {
   processForSource: 'audio:process-for-source',
   listAudioProcesses: 'audio:list',
   startProcessAudio: 'audio:start',
+  startSystemAudio: 'audio:start-system',
   stopProcessAudio: 'audio:stop',
   audioPort: 'audio:port',
   audioError: 'audio:error',

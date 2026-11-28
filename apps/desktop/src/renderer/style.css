@@ -522,3 +522,11 @@ button.icon-btn {
 .toast.error {
   border-color: var(--danger);
 }
+
+/* cartão sem miniatura (Linux/Wayland: o seletor do sistema aparece ao iniciar) */
+.source .thumb-empty {
+  display: grid;
+  place-items: center;
+  font-size: 40px;
+  color: var(--muted);
+}

@@ -7,7 +7,7 @@
 //   - none:    silêncio
 
 import type { QualityPreset } from '@telao/shared';
-import { AUDIO_PORT_MESSAGE } from '../preload/api';
+import { AUDIO_PORT_MESSAGE, type AudioSupport } from '../preload/api';
 import workletUrl from './pcm-worklet.ts?worker&url';
 
 const LOG = '[capture]';
@@ -35,7 +35,7 @@ export function describeAudio(src: AudioSource): string {
     case 'process':
       return `só ${src.name}`;
     case 'system':
-      return 'som do Windows inteiro';
+      return 'som do sistema inteiro';
     case 'none':
       return 'sem áudio';
   }
@@ -138,15 +138,31 @@ function waitForAudioPort(): { promise: Promise<MessagePort>; cancel: () => void
   return { promise, cancel };
 }
 
-async function openProcessAudio(pid: number): Promise<MessagePort> {
+/** Abre a captura no backend (processo ou sistema) e espera o MessagePort do PCM. */
+async function openBackendAudio(start: () => Promise<void>): Promise<MessagePort> {
   const waiter = waitForAudioPort();
   try {
-    await window.telao.startProcessAudio(pid);
+    await start();
   } catch (err) {
     waiter.cancel();
     throw err;
   }
   return waiter.promise;
+}
+
+/**
+ * Som do sistema inteiro: no Windows vem do loopback do Chromium (getDisplayMedia);
+ * no Linux vem do backend de áudio (monitor da saída padrão), igual ao áudio por processo.
+ */
+let systemViaBackend = false;
+
+export function configureAudio(support: AudioSupport): void {
+  systemViaBackend = support.systemCapture === 'backend';
+}
+
+/** Esta fonte de áudio usa o backend do main (precisa parar por IPC)? */
+function usesBackend(src: AudioSource): boolean {
+  return src.kind === 'process' || (src.kind === 'system' && systemViaBackend);
 }
 
 /** O erro do ipcRenderer.invoke vem como "Error invoking remote method 'x': Error: <msg>". */
@@ -240,7 +256,7 @@ export class Capture {
     let display: MediaStream;
     let video: MediaStreamTrack;
     try {
-      ({ display, video } = await captureWindowVideo(sourceId, quality, audio.kind === 'system'));
+      ({ display, video } = await captureWindowVideo(sourceId, quality, audio.kind === 'system' && !systemViaBackend));
     } catch (err) {
       mixer.close();
       throw err;
@@ -248,7 +264,7 @@ export class Capture {
 
     const capture = new Capture(new MediaStream([video, mixer.track]), video, mixer);
     let audioError: string | null = null;
-    if (audio.kind === 'system') {
+    if (audio.kind === 'system' && !systemViaBackend) {
       const audioTracks = display.getAudioTracks();
       if (audioTracks.length) {
         capture.useSystemStream(new MediaStream(audioTracks));
@@ -333,8 +349,10 @@ export class Capture {
     await this.teardownAudio();
 
     try {
-      if (src.kind === 'process') {
-        const port = await openProcessAudio(src.pid);
+      if (usesBackend(src)) {
+        const port = await openBackendAudio(() =>
+          src.kind === 'process' ? window.telao.startProcessAudio(src.pid) : window.telao.startSystemAudio(),
+        );
         if (gen !== this.generation || this.stopped) {
           port.close();
           return;
@@ -387,7 +405,7 @@ export class Capture {
     this.mixer.setStream(null);
     this.systemStream?.getTracks().forEach((t) => t.stop());
     this.systemStream = null;
-    if (previous.kind === 'process') {
+    if (usesBackend(previous)) {
       try {
         await window.telao.stopProcessAudio();
       } catch (err) {

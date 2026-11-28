@@ -19,7 +19,7 @@ import {
   type VideoCodec,
 } from '@telao/shared';
 import type { AudioSupport, SourceInfo } from '../preload/api';
-import { Capture, cleanIpcError, describeAudio, type AudioSource } from './capture';
+import { Capture, cleanIpcError, configureAudio, describeAudio, type AudioSource } from './capture';
 import { FloatingCams } from './floating';
 import { Host, type CamView, type HostSettings, type SendStats, type ViewerView } from './host';
 
@@ -116,7 +116,13 @@ let starting = false;
 /** ao vivo, escolhendo uma janela para compartilhar/trocar */
 let livePicking = false;
 let switchingWindow = false;
-let audioSupport: AudioSupport = { available: false, error: null };
+const NO_AUDIO_SUPPORT: AudioSupport = { available: false, error: null, platform: 'other', systemCapture: 'loopback' };
+let audioSupport: AudioSupport = NO_AUDIO_SUPPORT;
+
+/** "Windows" ou "sistema" nos textos */
+function osName(): string {
+  return audioSupport.platform === 'win32' ? 'Windows' : 'sistema';
+}
 /** value do <select> → fonte de áudio */
 let audioOptions = new Map<string, AudioSource>();
 let meterTimer: ReturnType<typeof setInterval> | undefined;
@@ -301,7 +307,10 @@ function renderSources(): void {
       el('span', { textContent: source.kind === 'screen' ? `🖥 ${source.name}` : source.name, title: source.name }),
     ]);
     const card = el('button', { className: 'source', type: 'button' }, [
-      el('img', { className: 'thumb', src: source.thumbnail, alt: '' }),
+      // Wayland: sem miniatura (o seletor do sistema aparece ao iniciar)
+      source.thumbnail
+        ? el('img', { className: 'thumb', src: source.thumbnail, alt: '' })
+        : el('div', { className: 'thumb thumb-empty', textContent: '🖥' }),
       label,
     ]);
     if (selected?.id === source.id) card.classList.add('selected');
@@ -369,7 +378,7 @@ async function refreshAudioOptions(resetChoice: boolean, ignoreLive = false): Pr
   }
 
   options.set('system', { kind: 'system' });
-  nodes.push(el('option', { value: 'system', textContent: 'Som do Windows inteiro (inclui o Discord)' }));
+  nodes.push(el('option', { value: 'system', textContent: `Som do ${osName()} inteiro (inclui o Discord)` }));
   options.set('none', { kind: 'none' });
   nodes.push(el('option', { value: 'none', textContent: 'Sem áudio' }));
 
@@ -395,7 +404,7 @@ function renderAudioHint(): void {
   const src = selectedAudio();
   audioWarning.hidden = src.kind !== 'system';
   if (!audioSupport.available) {
-    audioHint.textContent = `Captura de áudio por janela indisponível (${audioSupport.error ?? 'addon não carregado'}). Rode "npm run build:native".`;
+    audioHint.textContent = `Captura de áudio por janela indisponível: ${audioSupport.error ?? 'backend não carregado'}`;
   } else if (src.kind === 'process') {
     audioHint.textContent =
       'Só o som desse programa vai para a transmissão. Se não tiver som, toque algo e escolha outro processo na lista (↻ atualiza).';
@@ -619,7 +628,9 @@ function renderViewerCams(cams: CamView[]): void {
 function camErrorText(err: unknown): string {
   const name = err instanceof DOMException ? err.name : '';
   if (name === 'NotAllowedError')
-    return 'O Windows bloqueou a câmera. Libere em Configurações → Privacidade → Câmera ("apps da área de trabalho").';
+    return audioSupport.platform === 'win32'
+      ? 'O Windows bloqueou a câmera. Libere em Configurações → Privacidade → Câmera ("apps da área de trabalho").'
+      : 'Acesso à câmera negado pelo sistema.';
   if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'Nenhuma câmera encontrada.';
   if (name === 'NotReadableError') return 'A câmera está sendo usada por outro programa.';
   return 'Não foi possível ligar a câmera.';
@@ -842,7 +853,8 @@ async function init(): Promise<void> {
   renderLink();
   renderViewers([]);
   renderControls();
-  audioSupport = await window.telao.audioSupport().catch(() => ({ available: false, error: 'IPC falhou' }));
+  audioSupport = await window.telao.audioSupport().catch(() => ({ ...NO_AUDIO_SUPPORT, error: 'IPC falhou' }));
+  configureAudio(audioSupport);
   await refreshAudioOptions(true);
   await refreshSources();
 }

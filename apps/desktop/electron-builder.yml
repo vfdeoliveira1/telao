@@ -10,16 +10,18 @@ files:
 asar: true
 # tudo do app é bundlado pelo electron-vite; nada de node_modules no pacote
 npmRebuild: false
-# addon nativo fica fora do asar, em resources/native/ (ver src/main/audio.ts)
-extraResources:
-  - from: ../../native/telao-audio/build/Release/telao_audio.node
-    to: native/telao_audio.node
+afterPack: scripts/after-pack.cjs
+
 # ícones gerados por scripts/make-icons.mjs
 win:
   icon: build/icon.ico
   target:
     - nsis
     - portable
+  # addon nativo (só Windows) fica fora do asar, em resources/native/ (ver src/main/audio-win.ts)
+  extraResources:
+    - from: ../../native/telao-audio/build/Release/telao_audio.node
+      to: native/telao_audio.node
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
@@ -28,3 +30,13 @@ nsis:
   artifactName: Telao-Setup-${version}.${ext}
 portable:
   artifactName: Telao-Portatil-${version}.${ext}
+
+linux:
+  target:
+    - AppImage
+  icon: build/icon.png
+  executableName: telao
+  category: AudioVideo
+  synopsis: Transmita uma janela (vídeo + áudio do app) para amigos, P2P
+  description: Telão Desktop — compartilhamento de tela P2P para assistir filmes junto, com áudio só do app escolhido.
+  artifactName: Telao-${version}-x86_64.${ext}

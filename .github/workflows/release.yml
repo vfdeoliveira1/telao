@@ -1,0 +1,142 @@
+name: Release desktop
+
+# - push de tag v* (ex: v0.3.0): compila, testa e publica o GitHub Release
+# - push em feature/**: compila e testa (sem publicar), para validar antes do merge
+# - manual (workflow_dispatch): compila e testa
+on:
+  push:
+    tags: ['v*']
+    branches: ['feature/**']
+    paths:
+      - 'apps/desktop/**'
+      - 'native/**'
+      - 'packages/shared/**'
+      - 'package-lock.json'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows (instalador + portátil)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Build (addon nativo + electron-builder)
+        run: npm run dist:desktop
+      - name: Smoke test (app empacotado abre e carrega o addon)
+        shell: bash
+        run: |
+          cd apps/desktop/release/win-unpacked
+          (timeout 20 ./Telão.exe --enable-logging > ../smoke.log 2>&1 || true)
+          grep -E "\[audio\]|Uncaught|TypeError|ReferenceError" ../smoke.log || true
+          grep -q "addon carregado" ../smoke.log
+          ! grep -qE "Uncaught|TypeError|ReferenceError" ../smoke.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            apps/desktop/release/Telao-Setup-*.exe
+            apps/desktop/release/Telao-Portatil-*.exe
+          if-no-files-found: error
+
+  linux:
+    name: Linux (AppImage)
+    # 22.04: glibc mais antiga = AppImage roda em mais distros
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Dependências (áudio, tela virtual)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pulseaudio pulseaudio-utils xvfb x11-utils
+      - run: npm ci
+      - run: npm run typecheck
+      - name: PulseAudio com uma saída de mentira
+        run: |
+          pulseaudio -D --exit-idle-time=-1
+          sleep 1
+          pactl load-module module-null-sink sink_name=fake sink_properties=device.description=Fake
+          pactl set-default-sink fake
+          pactl info | grep -E "Server Name|Default Sink"
+      - name: Teste do áudio por app (PulseAudio de verdade)
+        run: node --experimental-strip-types --experimental-detect-module apps/desktop/test/linux-audio.test.mts
+      - name: Build (electron-builder)
+        run: npm run dist:desktop
+      - name: Smoke test (AppImage abre sob Xvfb)
+        run: |
+          cd apps/desktop/release
+          chmod +x Telao-*.AppImage
+          (timeout 25 xvfb-run -a ./Telao-*.AppImage --appimage-extract-and-run --enable-logging > smoke.log 2>&1 || true)
+          grep -E "\[audio\]|Uncaught|TypeError|ReferenceError|FATAL" smoke.log || true
+          grep -q "backend Linux (PulseAudio/PipeWire) pronto" smoke.log
+          ! grep -qE "Uncaught|TypeError|ReferenceError" smoke.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: apps/desktop/release/Telao-*.AppImage
+          if-no-files-found: error
+
+  linux-2404:
+    name: Linux — AppImage no Ubuntu 24.04 (sandbox restrito)
+    needs: linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+      - name: Dependências
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pulseaudio pulseaudio-utils xvfb
+          echo "apparmor_restrict_unprivileged_userns=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo n/a)"
+      - name: Smoke test
+        run: |
+          pulseaudio -D --exit-idle-time=-1 && sleep 1
+          chmod +x Telao-*.AppImage
+          (timeout 25 xvfb-run -a ./Telao-*.AppImage --appimage-extract-and-run --enable-logging > smoke.log 2>&1 || true)
+          grep -E "\[audio\]|sandbox|Uncaught|FATAL" smoke.log || true
+          grep -q "backend Linux (PulseAudio/PipeWire) pronto" smoke.log
+
+  release:
+    name: Publicar GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux, linux-2404]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: ls -la dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Telão ${{ github.ref_name }}
+          generate_release_notes: true
+          files: dist/*
+          body: |
+            ## Downloads
+
+            **Quem transmite** baixa o app:
+            - **Windows 10 (2004+) / 11**: `Telao-Setup-*.exe` (instalador) ou `Telao-Portatil-*.exe` (sem instalar)
+            - **Linux**: `Telao-*-x86_64.AppImage` — dê permissão de execução (`chmod +x`) e abra. Precisa de PulseAudio ou PipeWire (com `pactl`/`parec`, pacote `pulseaudio-utils`).
+
+            **Quem assiste** não instala nada: abre o link que o host manda, em qualquer navegador.
+
+            O app não é assinado: no Windows, na primeira vez, clique em *Mais informações → Executar assim mesmo*.

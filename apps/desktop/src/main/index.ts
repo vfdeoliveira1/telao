@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { IPC, type AppCommand } from '../preload/api';
 import { audioSupport, listAudioProcesses, processForSource, startProcessAudio, stopProcessAudio } from './audio';
 import { AppTray, resourcePath } from './tray';
-import { getFirstScreen, getSourceById, listSources } from './windows';
+import { getFirstScreen, getSourceById, listSources, pickWithPortal, PORTAL_SOURCE_ID } from './windows';
 
 const LOG = '[capture]';
 /** mesmo nome usado em renderer/floating.ts */
@@ -50,12 +50,17 @@ function createWindow(): void {
   win.on('close', (ev) => {
     if (quitting || !tray?.live) return;
     ev.preventDefault();
-    win.hide();
+    // No Linux nem todo ambiente mostra a bandeja (ex: GNOME sem extensão): minimiza em vez
+    // de esconder, para a janela nunca ficar inalcançável.
+    if (process.platform === 'linux') win.minimize();
+    else win.hide();
     if (!trayHintShown) {
       trayHintShown = true;
       tray.notify(
         'O Telão continua transmitindo',
-        'Ele ficou na bandeja, perto do relógio. Clique no ícone para abrir; "Sair" no menu encerra.',
+        process.platform === 'linux'
+          ? 'A janela foi minimizada para não derrubar os amigos. Use "Parar transmissão" ou "Sair" para encerrar.'
+          : 'Ele ficou na bandeja, perto do relógio. Clique no ícone para abrir; "Sair" no menu encerra.',
       );
     }
   });
@@ -113,7 +118,7 @@ function registerIpc(): void {
   ipcMain.handle(IPC.listSources, () => listSources());
 
   ipcMain.handle(IPC.selectSource, (_ev, id: unknown) => {
-    if (typeof id !== 'string' || !/^(window|screen):[\d:]+$/.test(id)) {
+    if (typeof id !== 'string' || (id !== PORTAL_SOURCE_ID && !/^(window|screen):[\d:]+$/.test(id))) {
       throw new Error('id de fonte inválido');
     }
     selectedSourceId = id;
@@ -148,9 +153,12 @@ function registerIpc(): void {
     typeof sourceId === 'string' ? processForSource(sourceId) : null,
   );
   ipcMain.handle(IPC.listAudioProcesses, () => listAudioProcesses());
-  ipcMain.handle(IPC.startProcessAudio, (ev, pid: unknown) => {
+  ipcMain.handle(IPC.startProcessAudio, async (ev, pid: unknown) => {
     if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) throw new Error('pid inválido');
-    startProcessAudio(ev.sender, pid);
+    await startProcessAudio(ev.sender, { pid });
+  });
+  ipcMain.handle(IPC.startSystemAudio, async (ev) => {
+    await startProcessAudio(ev.sender, 'system');
   });
   ipcMain.handle(IPC.stopProcessAudio, () => stopProcessAudio());
 }
@@ -163,7 +171,12 @@ function setupCapture(): void {
     (request, callback) => {
       void (async () => {
         try {
-          let source = selectedSourceId ? await getSourceById(selectedSourceId) : null;
+          let source =
+            selectedSourceId === PORTAL_SOURCE_ID
+              ? await pickWithPortal() // Wayland: o sistema pergunta qual janela/tela
+              : selectedSourceId
+                ? await getSourceById(selectedSourceId)
+                : null;
           // transmissão só com câmeras + "som do Windows inteiro": o loopback precisa de uma
           // fonte de vídeo qualquer (o renderer descarta o vídeo e fica só com o áudio)
           if (!source && request.audioRequested) source = await getFirstScreen();
@@ -172,8 +185,10 @@ function setupCapture(): void {
             return;
           }
           console.info(LOG, 'capturando', source.id, source.name);
-          // Áudio do sistema inteiro (fallback). O áudio por processo vem do addon, fora do getDisplayMedia.
-          callback(request.audioRequested ? { video: source, audio: 'loopback' } : { video: source });
+          // Áudio do sistema inteiro pelo loopback do Chromium: só existe no Windows. No Linux o
+          // som (do app ou do sistema) vem do backend de áudio, fora do getDisplayMedia.
+          const loopback = request.audioRequested && process.platform === 'win32';
+          callback(loopback ? { video: source, audio: 'loopback' } : { video: source });
         } catch (err) {
           console.error(LOG, 'falha no display media handler', err);
           callback({});
@@ -192,7 +207,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   // notificações do Windows aparecem com o nome do app
-  app.setAppUserModelId(APP_ID);
+  if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
   app.on('second-instance', () => tray?.showWindow());
 
@@ -204,9 +219,21 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => {
+
+  // Antes de sair, a captura de áudio precisa terminar de limpar (no Linux ela devolve o som
+  // do app para a saída original e remove a saída virtual).
+  let cleanedUp = false;
+  app.on('before-quit', (ev) => {
     quitting = true;
-    stopProcessAudio();
+    if (cleanedUp) return;
+    ev.preventDefault();
+    const timeout = new Promise<void>((resolve) => setTimeout(resolve, 3000));
+    void Promise.race([stopProcessAudio(), timeout])
+      .catch((err: unknown) => console.warn('[audio] limpeza ao sair falhou', err))
+      .finally(() => {
+        cleanedUp = true;
+        app.quit();
+      });
   });
   app.on('will-quit', () => tray?.destroy());
 }

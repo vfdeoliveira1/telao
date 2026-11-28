@@ -1,7 +1,7 @@
 {
   "name": "@telao/desktop",
   "productName": "Telão",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "Telão Desktop: transmite uma janela (vídeo + áudio) para amigos via P2P",
   "author": "vfdeoliveira1",

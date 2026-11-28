@@ -21,6 +21,7 @@ const api: TelaoApi = {
   processForSource: (sourceId) => ipcRenderer.invoke(IPC.processForSource, sourceId),
   listAudioProcesses: () => ipcRenderer.invoke(IPC.listAudioProcesses),
   startProcessAudio: (pid) => ipcRenderer.invoke(IPC.startProcessAudio, pid),
+  startSystemAudio: () => ipcRenderer.invoke(IPC.startSystemAudio),
   stopProcessAudio: () => ipcRenderer.invoke(IPC.stopProcessAudio),
   onAudioError: (callback) => {
     const listener = (_ev: Electron.IpcRendererEvent, message: unknown): void => callback(String(message));

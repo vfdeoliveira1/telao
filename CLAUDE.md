@@ -2,9 +2,9 @@
 
 Compartilhamento de tela P2P para assistir filmes junto com amigos. Substitui o Go Live do Discord (suspenso no Brasil). A conversa por voz continua no Discord; o Telão só transmite **vídeo + áudio de UMA janela específica**.
 
-- **Telão Desktop** (`apps/desktop`): app Electron para Windows. Quem transmite usa ele.
+- **Telão Desktop** (`apps/desktop`): app Electron para Windows e Linux. Quem transmite usa ele.
 - **Telão Web** (`apps/web`): site estático no GitHub Pages. Quem assiste só abre um link no navegador, sem instalar nada.
-- **telao-audio** (`native/telao-audio`): addon nativo C++ que captura o áudio de um único processo (Windows Process Loopback API).
+- **telao-audio** (`native/telao-audio`): addon nativo C++ que captura o áudio de um único processo (Windows Process Loopback API). No Linux o mesmo papel é feito sem código nativo, via PulseAudio/PipeWire (`apps/desktop/src/main/audio-linux.ts`).
 
 ## Problema principal que o projeto resolve
 
@@ -14,7 +14,7 @@ No navegador (Meet, etc.), compartilhar uma janela que não é aba do Chrome só
 
 - Na maioria das vezes: **1 transmissor → 1 espectador**. Otimizar para esse caso (qualidade máxima, P2P direto).
 - Suportar até ~4 espectadores em malha (o transmissor manda uma cópia para cada um), mas sem complicar o código por causa disso.
-- Host: Windows 10 versão 2004+ ou Windows 11. Espectador: qualquer navegador moderno (Chrome/Edge/Firefox, desktop ou celular).
+- Host: Windows 10 versão 2004+ ou Windows 11, ou Linux com PulseAudio/PipeWire (`pactl`/`parec`). Espectador: qualquer navegador moderno (Chrome/Edge/Firefox, desktop ou celular).
 
 ## Estrutura do repositório (monorepo, npm workspaces)
 
@@ -95,6 +95,16 @@ telao/
 - O processo escolhido é o da janela. Se o áudio vier de um processo filho/irmão (ex: navegador com processo de áudio separado), oferecer um seletor manual de processo como fallback.
 - **Fallback da Fase 1** (antes do addon existir): `setDisplayMediaRequestHandler` com `audio: 'loopback'` (áudio do sistema inteiro). Mostrar aviso na UI: "use fone para não vazar o áudio do Discord".
 
+### Áudio por processo no Linux (`audio-linux.ts`)
+
+- Sem código nativo: PulseAudio ou PipeWire (pipewire-pulse) via `pactl`/`parec` (pacote `pulseaudio-utils`).
+- Áudio de um app: cria a saída virtual `telao_capture` (module-null-sink), liga um retorno para a saída padrão (module-loopback, o host continua ouvindo), move os streams do processo e filhos (`application.process.id` + `/proc`) para ela — e continua movendo os novos a cada 1,5 s — e grava `telao_capture.monitor` com `parec` (float32 48 kHz estéreo) → mesmo MessagePort/worklet do Windows.
+- Ao parar (e antes de sair do app) devolve os streams para a saída original e descarrega os módulos; ao iniciar, remove sobras de execuções anteriores.
+- "Som do sistema inteiro" no Linux = `parec` de `@DEFAULT_MONITOR@` (o loopback do Chromium só existe no Windows).
+- Janela → PID via `xprop _NET_WM_PID` (X11). No Wayland não dá para listar janelas: a lista mostra um cartão "o sistema vai perguntar" e a captura usa o seletor do portal (xdg-desktop-portal/PipeWire); o áudio é escolhido no seletor manual.
+- AppImage: um script (`scripts/after-pack.cjs`) inicia com `--no-sandbox` só onde o sistema bloqueia user namespaces (Ubuntu 24.04+).
+- Backends atrás de `audio-backend.ts` (Windows: `audio-win.ts`); `audio.ts` só orquestra.
+
 ### Qualidade (otimizado para 1 espectador)
 
 - Vídeo: `RTCRtpSender.setParameters` com `maxBitrate` de 8 Mbps (1 espectador); com N espectadores, dividir algo como 12 Mbps / N, com mínimo de 2,5 Mbps. Preferir codec VP9 ou H.264 via `setCodecPreferences`; manter VP8 como fallback.
@@ -154,11 +164,18 @@ npm run dev:desktop             # Electron em modo dev
 npm run build:native            # compila o addon para o Electron (node-gyp --target=<versão do electron>)
 npm test -w telao-audio         # smoke test do addon: captura 3 s do processo que estiver tocando som
 npm run build:web               # gera apps/web/dist
-npm run dist:desktop            # electron-builder → instalador em apps/desktop/release
+npm run dist:desktop            # electron-builder → instalador em apps/desktop/release (Windows: exe; Linux: AppImage)
 npm run typecheck               # tsc --noEmit em todos os workspaces
 ```
 
-Pré-requisitos no Windows: Node 20+ LTS, Python 3, Visual Studio Build Tools com a carga "Desenvolvimento para desktop com C++" (para o node-gyp).
+Pré-requisitos no Windows: Node 20+ LTS, Python 3, Visual Studio Build Tools com a carga "Desenvolvimento para desktop com C++" (para o node-gyp). No Linux não há código nativo (o `build:native` não faz nada).
+
+Teste do áudio por app no Linux (precisa de PulseAudio/PipeWire rodando): `node --experimental-strip-types apps/desktop/test/linux-audio.test.mts`.
+
+## Release
+
+- Workflow `release.yml`: em push de tag `v*` compila Windows (windows-latest: instalador + portátil) e Linux (ubuntu-22.04: AppImage), roda os testes (áudio por app com PulseAudio real, app empacotado abrindo, AppImage também no Ubuntu 24.04) e publica o GitHub Release. Em push de `feature/**` só compila e testa.
+- Para lançar: subir `version` em `apps/desktop/package.json`, fazer merge na `main` e criar/pushar a tag `vX.Y.Z`.
 
 ## GitHub Pages
 

@@ -18,7 +18,12 @@ export class AppTray {
     private readonly getWindow: () => BrowserWindow | null,
     private readonly sendCommand: (cmd: AppCommand) => void,
   ) {
-    this.tray = new Tray(nativeImage.createFromPath(resourcePath('tray.ico')));
+    // Windows lê o .ico com vários tamanhos; Linux não aceita .ico na bandeja
+    const icon =
+      process.platform === 'win32'
+        ? nativeImage.createFromPath(resourcePath('tray.ico'))
+        : nativeImage.createFromPath(resourcePath('icon.png')).resize({ width: 24, height: 24 });
+    this.tray = new Tray(icon);
     this.tray.on('click', () => this.showWindow());
     this.render();
   }

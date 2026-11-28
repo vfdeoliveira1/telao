@@ -1,122 +1,122 @@
-// Usa o addon telao-audio e manda o PCM para o renderer por um MessagePort.
+// Captura de áudio por processo e envio do PCM para o renderer por um MessagePort.
 //
-// Caminho: addon (thread C++) → main → MessagePortMain → AudioWorklet do renderer.
-// O port é entregue ao renderer e repassado direto para o worklet, então os blocos
-// de 10 ms nem passam pela thread principal do renderer.
+// Caminho: backend (Windows: addon C++; Linux: parec) → main → MessagePortMain → AudioWorklet
+// do renderer. O port vai direto para o worklet, então os blocos de 10 ms nem passam pela
+// thread principal do renderer.
 
-import { app, MessageChannelMain, type MessagePortMain, type WebContents } from 'electron';
-import { createRequire } from 'node:module';
-import { basename, dirname, join } from 'node:path';
-import type * as TelaoAudio from 'telao-audio';
+import { MessageChannelMain, type MessagePortMain, type WebContents } from 'electron';
 import { IPC, type AudioProcessInfo, type AudioSupport, type ProcessRef } from '../preload/api';
-import { hwndFromSourceId } from './windows';
+import type { AudioBackend, CaptureTarget } from './audio-backend';
+import { LinuxAudioBackend } from './audio-linux';
+import { WindowsAudioBackend } from './audio-win';
 
 const LOG = '[audio]';
 
-type Binding = Pick<typeof TelaoAudio, 'pidFromHwnd' | 'processName' | 'listAudioSessions' | 'start' | 'stop'>;
-
-/**
- * Carrega o .node direto (sem o wrapper JS do pacote):
- * - instalado: resources/native/telao_audio.node (extraResources do electron-builder)
- * - dev: native/telao-audio/build/Release/telao_audio.node
- */
-function loadBinding(): { binding: Binding | null; error: Error | null } {
-  if (process.platform !== 'win32') return { binding: null, error: new Error('só funciona no Windows') };
-  const nativeRequire = createRequire(__filename);
-  let file = '';
-  try {
-    file = app.isPackaged
-      ? join(process.resourcesPath, 'native', 'telao_audio.node')
-      : join(dirname(nativeRequire.resolve('telao-audio/package.json')), 'build', 'Release', 'telao_audio.node');
-    return { binding: nativeRequire(file) as Binding, error: null };
-  } catch (err) {
-    const error = err instanceof Error ? err : new Error(String(err));
-    console.warn(LOG, 'falha ao carregar', file || '(caminho não resolvido)', error.message);
-    return { binding: null, error };
+class UnsupportedBackend implements AudioBackend {
+  readonly name = 'sem suporte';
+  readonly available = false;
+  readonly error = `captura de áudio por processo não suportada em ${process.platform}`;
+  readonly systemCapture = 'loopback' as const;
+  async init(): Promise<void> {}
+  async processForSource(): Promise<ProcessRef | null> {
+    return null;
   }
+  async listAudioProcesses(): Promise<AudioProcessInfo[]> {
+    return [];
+  }
+  async start(): Promise<void> {
+    throw new Error(this.error);
+  }
+  async stop(): Promise<void> {}
 }
 
-const loaded = loadBinding();
-const telaoAudio = {
-  available: loaded.binding !== null,
-  loadError: loaded.error,
-  ...(loaded.binding as Binding),
-};
+const backend: AudioBackend =
+  process.platform === 'win32'
+    ? new WindowsAudioBackend()
+    : process.platform === 'linux'
+      ? new LinuxAudioBackend()
+      : new UnsupportedBackend();
+
+/** Pronto quando as dependências foram verificadas. */
+const ready = backend.init().catch((err: unknown) => console.error(LOG, 'init do backend falhou', err));
 
 interface Session {
-  pid: number;
+  label: string;
   port: MessagePortMain;
   owner: WebContents;
 }
 
 let session: Session | null = null;
 
-if (telaoAudio.available) console.info(LOG, 'addon carregado');
-else console.warn(LOG, 'addon indisponível, só o loopback do sistema vai funcionar:', telaoAudio.loadError?.message);
-
-export function audioSupport(): AudioSupport {
-  return { available: telaoAudio.available, error: telaoAudio.loadError?.message ?? null };
+export async function audioSupport(): Promise<AudioSupport> {
+  await ready;
+  return {
+    available: backend.available,
+    error: backend.error,
+    platform: process.platform === 'win32' ? 'win32' : process.platform === 'linux' ? 'linux' : 'other',
+    systemCapture: backend.systemCapture,
+  };
 }
 
-export function processForSource(sourceId: string): ProcessRef | null {
-  if (!telaoAudio.available) return null;
-  const hwnd = hwndFromSourceId(sourceId);
-  if (hwnd === null) return null;
-  const pid = telaoAudio.pidFromHwnd(hwnd);
-  if (!pid) return null;
-  return { pid, name: telaoAudio.processName(pid) ?? `PID ${pid}` };
+export async function processForSource(sourceId: string): Promise<ProcessRef | null> {
+  await ready;
+  return backend.processForSource(sourceId);
 }
 
-export function listAudioProcesses(): AudioProcessInfo[] {
-  if (!telaoAudio.available) return [];
-  const ownExe = basename(process.execPath).toLowerCase();
-  return telaoAudio.listAudioSessions().filter((s) => s.pid !== process.pid && s.name.toLowerCase() !== ownExe);
+export async function listAudioProcesses(): Promise<AudioProcessInfo[]> {
+  await ready;
+  return backend.listAudioProcesses();
 }
 
-export function startProcessAudio(owner: WebContents, pid: number): void {
-  if (!telaoAudio.available) throw new Error(`addon de áudio indisponível: ${telaoAudio.loadError?.message ?? ''}`);
-  stopProcessAudio();
+export async function startProcessAudio(owner: WebContents, target: CaptureTarget): Promise<void> {
+  await ready;
+  if (!backend.available) throw new Error(backend.error ?? 'captura de áudio indisponível');
+  await stopProcessAudio();
   const { port1, port2 } = new MessageChannelMain();
+  const label = target === 'system' ? 'sistema' : `pid ${target.pid}`;
+  // a sessão existe antes do start: os primeiros blocos já podem chegar durante ele
+  const current: Session = { label, port: port1, owner };
+  session = current;
   let blocks = 0;
 
-  // lança erro se a ativação falhar (o invoke do renderer recebe o erro)
-  telaoAudio.start(
-    pid,
-    (samples) => {
-      if (session?.port !== port1) return;
-      port1.postMessage(samples);
-      if (++blocks === 1) console.info(LOG, 'primeiro bloco de áudio recebido do pid', pid);
-    },
-    (message) => {
-      console.error(LOG, 'captura falhou:', message);
-      if (session?.port === port1 && !owner.isDestroyed()) owner.send(IPC.audioError, message);
-      stopProcessAudio();
-    },
-  );
+  try {
+    // lança erro se a ativação falhar (o invoke do renderer recebe o erro)
+    await backend.start(
+      target,
+      (samples) => {
+        if (session !== current) return;
+        port1.postMessage(samples);
+        if (++blocks === 1) console.info(LOG, 'primeiro bloco de áudio recebido:', label);
+      },
+      (message) => {
+        console.error(LOG, 'captura falhou:', message);
+        if (session === current && !owner.isDestroyed()) owner.send(IPC.audioError, message);
+        void stopProcessAudio();
+      },
+    );
+  } catch (err) {
+    if (session === current) session = null;
+    port1.close();
+    throw err;
+  }
 
-  session = { pid, port: port1, owner };
   port1.start();
   owner.postMessage(IPC.audioPort, null, [port2]);
-  console.info(LOG, 'capturando áudio do pid', pid, telaoAudio.processName(pid) ?? '');
 
   // se o renderer recarregar ou fechar, para a captura
   const cleanup = (): void => {
-    if (session?.port === port1) stopProcessAudio();
+    if (session === current) void stopProcessAudio();
   };
   owner.once('destroyed', cleanup);
   owner.once('did-start-navigation', cleanup);
   owner.once('render-process-gone', cleanup);
 }
 
-export function stopProcessAudio(): void {
-  if (!session) return;
-  const { pid, port } = session;
+export async function stopProcessAudio(): Promise<void> {
+  const current = session;
   session = null;
-  try {
-    telaoAudio.stop();
-  } catch (err) {
-    console.warn(LOG, 'stop falhou', err);
-  }
-  port.close();
-  console.info(LOG, 'captura parada (pid', pid + ')');
+  if (!current) return;
+  await backend.stop();
+  current.port.close();
+  console.info(LOG, 'captura parada:', current.label);
 }
