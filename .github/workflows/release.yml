@@ -32,10 +32,13 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
-      - run: npm run typecheck
+      - run: bash .github/scripts/run-logged.sh "npm ci" npm ci
+        shell: bash
+      - run: bash .github/scripts/run-logged.sh "typecheck" npm run typecheck
+        shell: bash
       - name: Build (addon nativo + electron-builder)
-        run: npm run dist:desktop
+        shell: bash
+        run: bash .github/scripts/run-logged.sh "build windows" npm run dist:desktop
       - name: Smoke test (app empacotado abre e carrega o addon)
         shell: bash
         run: |
@@ -66,8 +69,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pulseaudio pulseaudio-utils xvfb x11-utils
-      - run: npm ci
-      - run: npm run typecheck
+      - run: bash .github/scripts/run-logged.sh "npm ci" npm ci
+      - run: bash .github/scripts/run-logged.sh "typecheck" npm run typecheck
       - name: PulseAudio com uma saída de mentira
         run: |
           pulseaudio -D --exit-idle-time=-1
@@ -76,9 +79,9 @@ jobs:
           pactl set-default-sink fake
           pactl info | grep -E "Server Name|Default Sink"
       - name: Teste do áudio por app (PulseAudio de verdade)
-        run: node --experimental-strip-types --experimental-detect-module apps/desktop/test/linux-audio.test.mts
+        run: bash .github/scripts/run-logged.sh "teste de áudio Linux" node --experimental-strip-types --experimental-detect-module apps/desktop/test/linux-audio.test.mts
       - name: Build (electron-builder)
-        run: npm run dist:desktop
+        run: bash .github/scripts/run-logged.sh "build linux" npm run dist:desktop
       - name: Smoke test (AppImage abre sob Xvfb)
         run: |
           cd apps/desktop/release
