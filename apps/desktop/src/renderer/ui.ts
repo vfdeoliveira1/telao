@@ -494,6 +494,7 @@ async function start(): Promise<void> {
     onIncomingFailed: () =>
       toast('Alguém tentou conectar, mas a conexão direta não completou (firewall, VPN ou rede).', true),
   });
+  host.setHostName(hostName());
   if (myCam) host.setLocalCam(hostName(), myCam);
   setChatEnabled(true);
   starting = false;
@@ -814,6 +815,7 @@ camDeviceSelect.addEventListener('change', () => {
 });
 hostNameInput.addEventListener('change', () => {
   storageSet(HOST_NAME_KEY, hostNameInput.value.trim());
+  host?.setHostName(hostName());
   if (myCam) host?.setLocalCam(hostName(), myCam);
 });
 floatBtn.addEventListener('click', () => floating.toggle());

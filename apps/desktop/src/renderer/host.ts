@@ -3,11 +3,16 @@
 import {
   AUDIO_BITRATE,
   createHost,
+  GameClient,
+  GameSession,
   generateRejoinToken,
   HOST_CAM_ID,
   videoBitrateFor,
+  type ClientGame,
+  type GameRequest,
   type HostSignaling,
   type Message,
+  type SessionSnapshot,
   type QualityPreset,
   type SignalingState,
   type StatsMessage,
@@ -71,6 +76,15 @@ export interface HostEvents {
   onIncoming(): void;
   /** Uma conexão começou mas não completou. */
   onIncomingFailed(): void;
+  // ---- jogos (a UI entra na etapa 5.3) ----
+  /** A partida que o host está vendo mudou (null = não há). */
+  onGame?(game: ClientGame | null): void;
+  /** Aviso curto sobre o jogo (jogada inválida, convite recusado, partida encerrada…). */
+  onGameNotice?(text: string): void;
+  /** Espectadores pedindo para jogar (Aceitar/Recusar). */
+  onGameRequests?(requests: GameRequest[]): void;
+  /** Fase da sessão: sem jogo / convidando / jogando. */
+  onGamePhase?(snapshot: SessionSnapshot): void;
 }
 
 interface Entry {
@@ -78,6 +92,10 @@ interface Entry {
   view: ViewerView;
   pc: RTCPeerConnection | null;
   token: string | null;
+  /** id estável nos jogos: o peer id do primeiro aceite, igual depois de reconectar com a ficha */
+  playerId: string;
+  /** desconectado de propósito (kick): não pausa o jogo, encerra */
+  kicked: boolean;
   lastBytes: number | null;
   lastTimestamp: number | null;
   /** horários das últimas mensagens de chat (limite contra spam) */
@@ -90,8 +108,15 @@ const CHAT_WINDOW_MS = 5000;
 export class Host {
   private readonly signaling: HostSignaling;
   private readonly entries = new Map<string, Entry>();
-  /** fichas entregues nesta transmissão → nome */
-  private readonly tokens = new Map<string, string>();
+  /** fichas entregues nesta transmissão → nome e id estável de jogador */
+  private readonly tokens = new Map<string, { name: string; playerId: string }>();
+  /** id de jogador → nome (inclui quem está desconectado: o jogo pausa esperando por ele) */
+  private readonly playerNames = new Map<string, string>();
+  private hostName = 'Host';
+  private stopping = false;
+  /** Jogos: a autoridade (aqui no host) e o cliente do próprio host (UI). */
+  readonly game: GameSession;
+  readonly gameClient: GameClient;
   private readonly statsTimer: ReturnType<typeof setInterval>;
   /** webcams dos espectadores, por peer id (o host repassa para os outros) */
   private readonly cams = new Map<string, { name: string; stream: MediaStream }>();
@@ -107,6 +132,31 @@ export class Host {
     private settings: HostSettings,
     private readonly events: HostEvents,
   ) {
+    this.game = new GameSession(
+      {
+        send: (to, msg) => {
+          if (to === HOST_CAM_ID) this.gameClient.handle(msg);
+          else this.entryByPlayer(to)?.link.send(msg);
+        },
+        connected: () => [...new Set(this.connectedEntries().map((e) => e.playerId))],
+        nameOf: (id) => (id === HOST_CAM_ID ? this.hostName : (this.playerNames.get(id) ?? 'Jogador')),
+      },
+      {
+        events: {
+          onRequests: (r) => events.onGameRequests?.(r),
+          onPhase: (snap) => events.onGamePhase?.(snap),
+          onNotice: (text) => events.onGameNotice?.(text),
+        },
+      },
+    );
+    this.gameClient = new GameClient({
+      me: HOST_CAM_ID,
+      send: (msg) => this.game.handle(HOST_CAM_ID, msg),
+      events: {
+        onGame: (g) => events.onGame?.(g),
+        onNotice: (text) => events.onGameNotice?.(text),
+      },
+    });
     this.signaling = createHost(code, {
       onState: (state, detail) => events.onSignaling(state, detail),
       onRequest: (link) => this.handleRequest(link),
@@ -117,7 +167,8 @@ export class Host {
   }
 
   private handleRequest(link: ViewerLink): void {
-    const rejoining = link.token !== null && this.tokens.has(link.token);
+    const known = link.token !== null ? this.tokens.get(link.token) : undefined;
+    const rejoining = known !== undefined;
     console.info(LOG, rejoining ? 'reconexão de' : 'pedido de', link.name, link.id);
     this.entries.get(link.id)?.link.close();
 
@@ -133,6 +184,8 @@ export class Host {
       view: { id: link.id, name: link.name, status: 'pending', stats: null, send: null },
       pc: null,
       token: rejoining ? link.token : null,
+      playerId: known?.playerId ?? link.id,
+      kicked: false,
       lastBytes: null,
       lastTimestamp: null,
       chatTimes: [],
@@ -146,6 +199,9 @@ export class Host {
           this.emit();
         } else if (msg.type === 'chat' && entry.pc) {
           this.handleChat(entry, msg.text);
+        } else if (msg.type.startsWith('game_') && entry.pc) {
+          // só quem já está assistindo; a sessão ignora o que o espectador não pode mandar
+          this.game.handle(entry.playerId, msg);
         }
       },
       onConnected: (pc) => {
@@ -160,6 +216,8 @@ export class Host {
         for (const [id, cam] of this.cams) link.sendCam(id, cam.name, cam.stream);
         void this.applyEncoding();
         this.emit();
+        // convite pendente ou partida em andamento (quem volta com a ficha retoma o jogo)
+        this.game.playerJoined(entry.playerId);
       },
       onCam: (stream) => {
         if (this.entries.get(link.id) !== entry) return;
@@ -184,6 +242,10 @@ export class Host {
         }
         void this.applyEncoding();
         this.emit();
+        // saiu de verdade (não foi só trocar de conexão com a mesma ficha)?
+        if (entry.pc && !this.entryByPlayer(entry.playerId)) {
+          this.game.playerLeft(entry.playerId, entry.kicked || this.stopping);
+        }
       },
     });
 
@@ -201,9 +263,10 @@ export class Host {
     if (!entry || entry.view.status !== 'pending') return;
     if (!entry.token) {
       entry.token = generateRejoinToken();
-      this.tokens.set(entry.token, entry.link.name);
+      this.tokens.set(entry.token, { name: entry.link.name, playerId: entry.playerId });
     }
-    entry.link.send({ type: 'welcome', token: entry.token });
+    this.playerNames.set(entry.playerId, entry.link.name);
+    entry.link.send({ type: 'welcome', token: entry.token, id: entry.playerId });
     entry.view.status = 'connecting';
     entry.link.accept(this.stream, { codec: this.settings.codec });
     this.emit();
@@ -217,6 +280,7 @@ export class Host {
   kick(id: string): void {
     const entry = this.entries.get(id);
     if (!entry) return;
+    entry.kicked = true;
     if (entry.token) this.tokens.delete(entry.token);
     entry.link.close('Você foi desconectado por quem está transmitindo.');
   }
@@ -284,14 +348,27 @@ export class Host {
     }
   }
 
+  /** Nome do host nos jogos e no chat. */
+  setHostName(name: string): void {
+    this.hostName = name;
+  }
+
   stop(): void {
+    this.stopping = true;
+    this.game.destroy();
     clearInterval(this.statsTimer);
     this.signaling.destroy('A transmissão terminou.');
     this.entries.clear();
     this.tokens.clear();
+    this.playerNames.clear();
     this.cams.clear();
     this.emit();
     this.emitCams();
+  }
+
+  /** Conexão atual de um jogador (o peer id muda quando ele reconecta; o id de jogador não). */
+  private entryByPlayer(playerId: string): Entry | undefined {
+    return [...this.entries.values()].find((e) => e.playerId === playerId && e.pc !== null);
   }
 
   private connectedEntries(): Entry[] {

@@ -130,6 +130,11 @@ export function generateRoomCode(): string {
   return randomBase32(ROOM_CODE_LENGTH);
 }
 
+/** Id de uma sessão de jogo (base32, 10 caracteres). */
+export function generateSessionId(): string {
+  return randomBase32(10);
+}
+
 export const REJOIN_TOKEN_LENGTH = 26; // 130 bits
 
 /** Ficha que o host entrega ao aceitar um espectador; com ela o espectador reconecta sem nova aprovação. */

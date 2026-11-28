@@ -136,6 +136,16 @@ Minijogos dentro da sala, entre o host e os espectadores aceitos. A transmissão
 - **Regras puras e compartilhadas.** A lógica de cada jogo fica em `packages/shared/src/games/<jogo>/logic.ts`, sem DOM, sem rede, sem `Date.now()`/`Math.random()` diretos (aleatoriedade, se algum jogo precisar, vem de uma semente gerada pelo host e guardada no estado). Assim o host e o site usam o mesmo código, e a lógica tem teste unitário.
 - **Mesmos ids de jogador das webcams:** host = `HOST_CAM_ID` (`'host'`), espectador = o mesmo id usado como `owner` das webcams. O nome exibido vem do `hello`.
 - **Dá pra jogar sem filme:** o host pode abrir a sala só para jogar (sem janela e sem câmera), usando a mesma track de vídeo reserva do modo só câmera (`status { video: false }`).
+**Decisões da etapa 5.2 (valem sobre o texto acima)**
+- **Id de jogador estável.** O espectador reconectar com a ficha ganha um peer id novo, então os jogos usam o id estável do `welcome` (host = `'host'`). O `Host` traduz id de jogador ↔ conexão atual (`entryByPlayer`). Webcams e chat continuam usando o peer id.
+- **`seq` é a versão do estado**, não só a contagem de jogadas: sobe também ao pausar, retomar e a cada pedido de revanche. `game_move.seq` precisa ser igual à versão atual (jogada repetida ou de tela velha vira `game_error`); o cliente só aplica `game_state` com `seq` maior que o seu.
+- `game_state` ganhou `away` (jogadores desconectados; `paused = away.length > 0`) e `rematch` (quem já pediu revanche). `lastMove` é `{ by, move }`.
+- **Pedido recusado:** não há sessão, então o host responde `game_end` com um `sessionId` novo. O cliente que está esperando resposta (`requesting`) entende como recusa. Quem já está assistindo uma partida nem manda o pedido.
+- **Convite que acaba sem partida** (recusa, 60 s sem resposta, convidado saiu) avisa o host por `SessionEvents.onNotice`, porque o cliente do host ainda não tem partida para receber o `game_end`.
+- O host sempre joga (players = convidados + `'host'`); `players[0]` é quem foi convidado ou quem pediu, e é o X na rodada 0.
+- Informação escondida: o estado de cada pessoa passa por `publicState(state, viewer)`; quem só assiste recebe com `viewer = null`.
+- `GameSession`/`GameClient` não usam DOM nem rede (o envio é injetado); os testes em `games/session.test.ts` rodam uma sala em memória em que **toda mensagem passa por `JSON` + `parseMessage`**.
+
 **Interface de um jogo (`games/types.ts`)**
  
 ```ts
@@ -210,7 +220,7 @@ type TicTacToeMove = { cell: number }; // inteiro 0..8
  
 Mensagens JSON com campo `type`:
 - `hello { name, token }`: espectador se apresenta. `token` é a ficha de um `welcome` anterior (ou null).
-- `welcome { token }`: host aceitou. Com a ficha, o espectador reconecta sozinho sem nova aprovação (fica na sessionStorage da aba). `kick` invalida a ficha.
+- `welcome { token, id }`: host aceitou. Com a ficha, o espectador reconecta sozinho sem nova aprovação (fica na sessionStorage da aba). `kick` invalida a ficha. `id` é o **id estável de jogador** (o peer id do primeiro aceite): não muda ao reconectar, ao contrário do peer id. É o "eu" do `GameClient`.
 - `reject { reason }`: pedido recusado ou sala cheia.
 - `bye { reason }`: host encerrou de propósito (parou ou desconectou). O espectador não tenta reconectar; queda sem `bye` = reconexão automática.
 - `status { paused, sourceTitle, video }`: host avisa mudanças. `video: false` = host só com câmera/jogos (a track de vídeo principal é só reserva).
@@ -246,8 +256,8 @@ No `parseMessage`, validar só o envelope (tipos, `sessionId` no formato base32,
 3. **Fase 3 – Qualidade:** bitrate/codec/SDP, painel de stats, reconexão automática, seletor de resolução (720p/1080p) e fps (30/60).
 4. **Fase 4 – Extras:** chat, múltiplos espectadores bem testados, ícone na bandeja, instalador NSIS + versão portátil.
 5. **Fase 5 – Jogos:** em etapas, testando cada uma:
-   1. `games/types.ts`, `registry.ts` e a lógica do Jogo da Velha com testes (Vitest em `packages/shared`). Sem rede ainda.
-   2. Mensagens `game_*` no `protocol.ts` + `GameSession` no host + `GameClient` no site.
+   1. ✅ `games/types.ts`, `registry.ts` e a lógica do Jogo da Velha com testes (Vitest em `packages/shared`). Sem rede ainda.
+   2. ✅ Mensagens `game_*` no `protocol.ts` + `GameSession` no host + `GameClient` no site (ligados ao `Host` e ao `main.ts`, ainda sem interface). Testado também com PeerJS real, incluindo cair e voltar com a ficha no meio da partida.
    3. UI: `panel.ts`, `tictactoe/view.ts` e o jogo como feed da galeria, no app e no site.
    4. Desconexão/reconexão no meio da partida, revanche com placar e sala só para jogos.
    5. Próximos jogos (um por vez, cada um seguindo "Como adicionar um jogo novo").

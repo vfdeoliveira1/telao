@@ -4,6 +4,7 @@ import {
   CAM_CONSTRAINTS,
   ChatView,
   createViewer,
+  GameClient,
   Gallery,
   HOST_CAM_ID,
   MAX_NAME_LENGTH,
@@ -111,6 +112,8 @@ function stopMyCam(): void {
 /** Webcams dos outros somem quando a conexão cai; a minha fica (e volta a ser enviada ao reconectar). */
 function setWatching(value: boolean): void {
   watching = value;
+  // sem conexão não há partida: o host manda tudo de novo quando eu voltar com a ficha
+  if (!value) gameClient.reset();
   chat.setEnabled(value, value ? undefined : 'Sem conexão com a sala');
   if (!value) gallery.clearCams();
   if (myCam) gallery.setCam(SELF_CAM_ID, 'Você', myCam, true);
@@ -119,6 +122,18 @@ function setWatching(value: boolean): void {
 
 camBtn.addEventListener('click', () => void toggleCam());
 byId('strip-toggle').addEventListener('click', () => gallery.toggleStrip());
+
+// ---------- Jogos (a interface entra na etapa 5.3) ----------
+
+/** Recebe as mensagens game_* do host. Sem UI ainda: avisos viram toast e o resto vai para o console. */
+const gameClient = new GameClient({
+  send: (msg) => session?.send(msg),
+  events: {
+    onGame: (g) => console.info('[game]', g ? `${g.gameId} seq ${g.seq}${g.result ? ' (fim)' : ''}` : 'sem partida'),
+    onInvite: (i) => i && console.info('[game] convite de', i.from, 'para', i.gameId),
+    onNotice: (text) => toast(text),
+  },
+});
 
 // ---------- Chat ----------
 
@@ -381,6 +396,9 @@ function connect(roomCode: string, name: string): void {
           receiveChat(msg.from ?? 'Alguém', msg.text);
         } else if (msg.type === 'welcome') {
           saveToken(roomCode, msg.token);
+          if (msg.id) gameClient.setMe(msg.id);
+        } else if (msg.type.startsWith('game_')) {
+          gameClient.handle(msg);
         } else if (msg.type === 'status') {
           player.setTitle(msg.sourceTitle);
           gallery.setMainLabel(msg.sourceTitle || 'Transmissão');

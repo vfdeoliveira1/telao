@@ -7,3 +7,5 @@ export * from './chat';
 export * from './games/types';
 export * from './games/registry';
 export * from './games/tictactoe/logic';
+export * from './games/session';
+export * from './games/client';
